@@ -9,6 +9,7 @@ let enforceInterval = null;
 let sessionCheckTimeout = null;
 let netflixProcessingTimer = null;
 let trackedVideo = null;
+let domObserver = null;
 
 const NETFLIX_NEXT_PATH = "M22 3h-2v18h2zm-17.71.62C3.29 3 2 3.72 2 4.89v14.22a1.5 1.5 0 0 0 2.29 1.27l11.54-7.1a1.5 1.5 0 0 0 0-2.56zM4 18.2V5.79L14.1 12z";
 const MAX_LOG = 100;
@@ -69,34 +70,47 @@ function init() {
       config.plexNoSub = items.plexNoSub ? parseFloat(items.plexNoSub) : null;
       config.plexYesSub = items.plexYesSub ? parseFloat(items.plexYesSub) : null;
       config.netflixSkipSeconds = items.netflixSkipSeconds ? parseInt(items.netflixSkipSeconds) : 10;
-      setupInteractionListener();
-      startObserver();
+      startFeatures();
     }
   });
 }
 
+// ── 기능 켜기/끄기 ────────────────────────────────────────────
+// 이미 켜져 있으면 다시 시작하지 않아, 껐다 켜도 감시와 리스너가 하나씩만 남습니다.
+function startFeatures() {
+  if (domObserver) return;
+  document.addEventListener('click', handleSpeedMenuClick, true);
+  startObserver();
+}
+
+function stopFeatures(reason) {
+  if (domObserver) { domObserver.disconnect(); domObserver = null; }
+  document.removeEventListener('click', handleSpeedMenuClick, true);
+  if (trackedVideo) trackedVideo.removeEventListener('timeupdate', timeUpdateHandler);
+  if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
+  resetUserSession(reason);
+}
+
 // ── Plex 배속 수동 변경 감지 ──────────────────────────────────
-function setupInteractionListener() {
-  document.addEventListener('click', (e) => {
-    const target = e.target.closest('button, [role="menuitem"], .SelectedMenuItem-menuItemContainer-PNDPtO'); 
-    if (!target) return;
-    const text = (target.innerText || target.textContent || "").trim();
-    const selected = parseSpeedText(text);
-    if (selected !== null && !isNaN(selected)) {
-      userTargetRate = selected;
-      hasUserChangedSpeed = true;
-      const video = document.querySelector('video');
-      if (video) {
-        video.playbackRate = selected;
-        syncPlexUI(selected);
-      }
+function handleSpeedMenuClick(e) {
+  const target = e.target.closest('button, [role="menuitem"], .SelectedMenuItem-menuItemContainer-PNDPtO'); 
+  if (!target) return;
+  const text = (target.innerText || target.textContent || "").trim();
+  const selected = parseSpeedText(text);
+  if (selected !== null && !isNaN(selected)) {
+    userTargetRate = selected;
+    hasUserChangedSpeed = true;
+    const video = document.querySelector('video');
+    if (video) {
+      video.playbackRate = selected;
+      syncPlexUI(selected);
     }
-  }, true);
+  }
 }
 
 // ── DOM 변경 감시 ─────────────────────────────────────────────
 function startObserver() {
-  const observer = new MutationObserver(() => {
+  domObserver = new MutationObserver(() => {
     if (document.body.innerText.includes("NSES-UHX")) { window.history.back(); return; }
 
     // 마지막 화 이후 크레딧 화면("다음 화" 버튼)이 나타나면 뒤로가기
@@ -152,7 +166,7 @@ function startObserver() {
     }
     if (!isProcessing) handleGenericButtons();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  domObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 // ── 전체화면 전환 ─────────────────────────────────────────────
@@ -357,9 +371,9 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.plexNoSub) config.plexNoSub = parseFloat(changes.plexNoSub.newValue);
   if (changes.plexYesSub) config.plexYesSub = parseFloat(changes.plexYesSub.newValue);
   if (changes.netflixSkipSeconds) config.netflixSkipSeconds = parseInt(changes.netflixSkipSeconds.newValue) || 10;
-  if (changes.masterSwitch && changes.masterSwitch.newValue === false) {
-    if (enforceInterval) clearInterval(enforceInterval);
-    resetUserSession("마스터 스위치 OFF");
+  if (changes.masterSwitch) {
+    if (changes.masterSwitch.newValue === false) stopFeatures("마스터 스위치 OFF");
+    else init();
   }
 });
 

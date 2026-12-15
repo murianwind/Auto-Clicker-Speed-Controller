@@ -61,21 +61,31 @@ class FakeClock {
 }
 
 // ── 가짜 이벤트 대상 ─────────────────────────────────────────────
+const isCapture = options => (typeof options === 'boolean' ? options : !!(options && options.capture));
+
 class MockEventTarget {
   constructor() {
     this.listeners = {};
   }
 
-  addEventListener(type, fn) {
-    (this.listeners[type] = this.listeners[type] || []).push(fn);
+  // 브라우저처럼 같은 함수라도 capture 여부가 다르면 다른 리스너로 다룹니다.
+  addEventListener(type, fn, options) {
+    const capture = isCapture(options);
+    const list = (this.listeners[type] = this.listeners[type] || []);
+    if (!list.some(l => l.fn === fn && l.capture === capture)) list.push({ fn, capture });
   }
 
-  removeEventListener(type, fn) {
-    this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn);
+  removeEventListener(type, fn, options) {
+    const capture = isCapture(options);
+    this.listeners[type] = (this.listeners[type] || []).filter(l => !(l.fn === fn && l.capture === capture));
+  }
+
+  listenerCount(type) {
+    return (this.listeners[type] || []).length;
   }
 
   dispatchEvent(event) {
-    (this.listeners[event.type] || []).slice().forEach(fn => fn(event));
+    (this.listeners[event.type] || []).slice().forEach(l => l.fn(event));
   }
 }
 

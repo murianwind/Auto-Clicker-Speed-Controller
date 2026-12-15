@@ -212,6 +212,80 @@ test("[switch] 같은 영상이 끝나 갈 때 전체 기능이 켜져 있으면
   assertEqual(nearEndProcessing({ masterSwitch: false }), false, "꺼진 환경");
 });
 
+// ── 전체 기능 켜고 끄기 (#3) ───────────────────
+const setMasterSwitch = (env, on) => env.chrome.storage.sync.set({ masterSwitch: on });
+
+function clickSpeedMenu(env, text) {
+  const menu = new MockElement('button', { text });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+}
+
+/** 플렉스에서 "오프닝 건너뛰기" 버튼이 나타났을 때 눌린 횟수를 돌려줍니다. */
+function skipButtonClicks(env) {
+  const button = new MockElement('button', { text: "오프닝 건너뛰기" });
+  env.document.body.append(button);
+  env.mutate();
+  return button.clickCount;
+}
+
+test("[switch] 꺼진 상태로 불러온 뒤 켜면 DOM 감시와 배속 메뉴 감지를 시작한다", () => {
+  const env = loadContent({ url: PLEX_URL, sync: { masterSwitch: false } });
+  env.document.video = new MockElement('video', { playbackRate: 1 });
+  setMasterSwitch(env, true);
+  assertEqual(env.activeObserverCount(), 1);
+  clickSpeedMenu(env, "1.5x");
+  assertEqual(env.document.video.playbackRate, 1.5);
+});
+
+test("[switch] 켜진 상태에서 끄면 건너뛰기 버튼을 누르지 않는다", () => {
+  const clicksAfter = on => {
+    const env = loadContent({ url: PLEX_URL });
+    setMasterSwitch(env, on);
+    return skipButtonClicks(env);
+  };
+  assert(clicksAfter(true) > 0, "켜진 환경(대조군)에서는 누름");
+  assertEqual(clicksAfter(false), 0, "꺼진 환경");
+});
+
+test("[switch] 켜진 상태에서 끄면 배속 메뉴를 눌러도 영상 배속을 바꾸지 않는다", () => {
+  const env = loadContent({ url: PLEX_URL });
+  env.document.video = new MockElement('video', { playbackRate: 1 });
+  setMasterSwitch(env, false);
+  clickSpeedMenu(env, "1.5x");
+  assertEqual(env.document.video.playbackRate, 1);
+});
+
+test("[switch] 넷플릭스 영상을 보다가 끄면 끝나 가도 다음화 처리를 시작하지 않는다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  setMasterSwitch(env, false);
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), false);
+});
+
+test("[switch] 껐다가 다시 켜도 DOM 감시와 클릭 감지는 하나씩만 둔다", () => {
+  const env = loadContent({ url: PLEX_URL });
+  setMasterSwitch(env, false);
+  setMasterSwitch(env, true);
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
+});
+
+test("[switch] 이미 켜진 상태에서 켜짐을 저장해도 DOM 감시와 클릭 감지는 하나씩만 둔다", () => {
+  const env = loadContent({ url: PLEX_URL }); // masterSwitch를 저장한 적 없음 = 켜짐
+  setMasterSwitch(env, true);
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
+});
+
+test("[switch] 대상이 아닌 사이트에서는 켜도 DOM 감시를 시작하지 않는다", () => {
+  const env = loadContent({ url: "https://www.youtube.com", sync: { masterSwitch: false } });
+  setMasterSwitch(env, true);
+  assertEqual(env.activeObserverCount(), 0);
+  assertEqual(env.document.listenerCount('click'), 0);
+});
+
 test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
   const env = plexWithSubtitles();
   playVideo(env);
