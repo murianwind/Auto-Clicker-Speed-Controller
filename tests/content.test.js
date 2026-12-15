@@ -460,6 +460,25 @@ test("[play] 다른 영상 요소로 바뀌면 이전 요소의 재생 감지를
   assertEqual(first.listenerCount('play'), 0);
 });
 
+test("[play] 전체 기능을 껐다 다시 켜면 남아 있는 같은 영상에 재생 감지가 하나 붙고 전체화면을 한 번 시도한다", () => {
+  const env = loadContent();
+  const video = playVideo(env);
+  setMasterSwitch(env, false);
+  setMasterSwitch(env, true);
+  env.mutate(); // 다시 켠 뒤 같은 영상을 새 영상으로 감지
+  assertEqual(video.listenerCount('play'), 1);
+  const requests = countFullscreenRequests(env);
+  video.dispatchEvent({ type: 'play', target: video });
+  assertEqual(requests.count, 1);
+});
+
+test("[play] 넷플릭스에서 같은 영상 요소의 src가 여러 번 바뀌어도 종료 임박 감지는 하나만 붙는다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  ["blob:video-2", "blob:video-3", "blob:video-4"].forEach(src => { video.src = src; env.mutate(); });
+  assertEqual(video.listenerCount('timeupdate'), 1);
+});
+
 test("[play] 전체 기능을 끄면 재생 감지를 떼어 전체화면을 시도하지 않는다", () => {
   const env = loadContent();
   const video = playVideo(env);

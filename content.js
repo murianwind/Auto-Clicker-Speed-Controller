@@ -156,7 +156,7 @@ function startObserver() {
         tryRequestFullscreen();
 
         // 일시정지 후 재생 시 전체화면 시도 (이름 있는 함수라 영상이 바뀔 때 뗄 수 있습니다)
-        video.addEventListener('play', tryRequestFullscreen);
+        video.addEventListener('play', handleVideoPlay);
       }
     } else if (lastVideoSrc !== "") {
       lastVideoSrc = "";
@@ -176,7 +176,12 @@ function startObserver() {
 function detachVideoListeners() {
   if (!trackedVideo) return;
   trackedVideo.removeEventListener('timeupdate', timeUpdateHandler);
-  trackedVideo.removeEventListener('play', tryRequestFullscreen);
+  trackedVideo.removeEventListener('play', handleVideoPlay);
+}
+
+// 재생 이벤트 처리: 이벤트 객체를 tryRequestFullscreen에 넘기지 않도록 감쌉니다.
+function handleVideoPlay() {
+  tryRequestFullscreen();
 }
 
 // ── 전체화면 전환 ─────────────────────────────────────────────
