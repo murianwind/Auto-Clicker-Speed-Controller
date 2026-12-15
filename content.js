@@ -10,6 +10,10 @@ let sessionCheckTimeout = null;
 let netflixProcessingTimer = null;
 let trackedVideo = null;
 let domObserver = null;
+let netflixSkipRetryTimer = null;
+
+const NETFLIX_SKIP_RETRY_MS = 400;
+const NETFLIX_SKIP_MAX_RETRIES = 8;
 
 const NETFLIX_NEXT_PATH = "M22 3h-2v18h2zm-17.71.62C3.29 3 2 3.72 2 4.89v14.22a1.5 1.5 0 0 0 2.29 1.27l11.54-7.1a1.5 1.5 0 0 0 0-2.56zM4 18.2V5.79L14.1 12z";
 const MAX_LOG = 100;
@@ -280,45 +284,54 @@ function handleGenericButtons() {
           return;
         }
       } else {
-        addLog('자동클릭', `키워드: "${matchedKeyword}" | 내용: "${text}"`);
-
         const isNetflixSkip =
           window.location.hostname.includes('netflix') &&
           (text.includes('오프닝') || text.includes('줄거리'));
 
-        // Netflix 오프닝/줄거리: 즉시 클릭 + 신선한 참조로 재시도
+        // Netflix 오프닝/줄거리: 재시도 중이면 재시도 타이머가 맡으므로 다시 누르거나 로그를 남기지 않고,
+        // 목록 뒤의 다른 키워드 버튼은 계속 처리합니다.
         if (isNetflixSkip) {
-          // [FIX] 즉시 클릭을 먼저 실행합니다. (기존 코드는 1.2초 대기 후에만 클릭)
-          physicalClick(btn);
-          btn.click();
-
-          // [FIX] 재시도 시 처음 잡아둔 btn 참조를 쓰지 않고 매번 버튼을 새로 찾습니다.
-          // 영상 시작 직후에는 넷플릭스(React)가 UI를 계속 다시 렌더링해서
-          // 버튼 엘리먼트 인스턴스가 교체되므로, 잡아둔 참조는 이미 죽은
-          // 엘리먼트일 수 있어 클릭해도 효과가 없습니다. (로그 실측으로 확인:
-          // 같은 버튼이 6초간 12회 반복 감지 = 클릭이 안 먹고 있었음)
-          let retry = 0;
-          const kw = matchedKeyword;
-          const timer = setInterval(() => {
-            const fresh = [...document.querySelectorAll('button, [role="button"]')].find(b =>
-              ((b.innerText || '').trim().includes(kw)) && b.offsetParent !== null
-            );
-            if (!fresh) { clearInterval(timer); return; } // 버튼이 사라짐 = 성공
-            retry++;
-            addLog('자동클릭', `Netflix Skip 재시도 ${retry}`);
-            physicalClick(fresh);
-            fresh.click();
-            if (retry >= 8) clearInterval(timer);
-          }, 400);
-
+          if (netflixSkipRetryTimer) continue;
+          addLog('자동클릭', `키워드: "${matchedKeyword}" | 내용: "${text}"`);
+          startNetflixSkip(btn, matchedKeyword);
           return;
         }
 
         // 나머지는 기존 동작 유지
+        addLog('자동클릭', `키워드: "${matchedKeyword}" | 내용: "${text}"`);
         btn.click();
       }
     }
   }
+}
+
+// ── Netflix 오프닝/줄거리 건너뛰기 ─────────────────────────────
+// [FIX] 즉시 클릭을 먼저 실행합니다. (기존 코드는 1.2초 대기 후에만 클릭)
+// [FIX] 재시도 시 처음 잡아둔 btn 참조를 쓰지 않고 매번 버튼을 새로 찾습니다.
+// 영상 시작 직후에는 넷플릭스(React)가 UI를 계속 다시 렌더링해서
+// 버튼 엘리먼트 인스턴스가 교체되므로, 잡아둔 참조는 이미 죽은
+// 엘리먼트일 수 있어 클릭해도 효과가 없습니다. (로그 실측으로 확인:
+// 같은 버튼이 6초간 12회 반복 감지 = 클릭이 안 먹고 있었음)
+function startNetflixSkip(btn, keyword) {
+  physicalClick(btn);
+  btn.click();
+
+  let retry = 0;
+  netflixSkipRetryTimer = setInterval(() => {
+    const fresh = [...document.querySelectorAll('button, [role="button"]')].find(b =>
+      ((b.innerText || '').trim().includes(keyword)) && b.offsetParent !== null
+    );
+    if (!fresh) { stopNetflixSkipRetry(); return; } // 버튼이 사라짐 = 성공
+    retry++;
+    addLog('자동클릭', `Netflix Skip 재시도 ${retry}`);
+    physicalClick(fresh);
+    fresh.click();
+    if (retry >= NETFLIX_SKIP_MAX_RETRIES) stopNetflixSkipRetry();
+  }, NETFLIX_SKIP_RETRY_MS);
+}
+
+function stopNetflixSkipRetry() {
+  if (netflixSkipRetryTimer) { clearInterval(netflixSkipRetryTimer); netflixSkipRetryTimer = null; }
 }
 
 // ── 물리 클릭 ─────────────────────────────────────────────────
@@ -353,6 +366,7 @@ function resetUserSession(reason) {
   trackedVideo = null;
   if (enforceInterval) clearInterval(enforceInterval);
   if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
+  stopNetflixSkipRetry();
   isProcessing = false;
 }
 
