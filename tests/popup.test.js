@@ -23,6 +23,8 @@ function openPopup(sync = {}) {
 
 const siteList = env => env.document.getElementById('siteList');
 const shownSites = env => siteList(env).children.map(item => item.children[0].textContent);
+/** 요소와 그 아래 모든 자식 요소를 차례로 돌려줍니다. */
+const withDescendants = element => [element, ...element.children.flatMap(withDescendants)];
 
 test("[popup] 저장된 사이트 문자열에 HTML이 있어도 글자 그대로 보여 준다", () => {
   const env = openPopup({ allowedSites: [MALICIOUS_SITE] });
@@ -31,9 +33,14 @@ test("[popup] 저장된 사이트 문자열에 HTML이 있어도 글자 그대�
 
 test("[popup] 사이트 목록을 그릴 때 HTML 문자열로 요소를 만들지 않는다", () => {
   const env = openPopup({ allowedSites: [MALICIOUS_SITE, "netflix"] });
-  const items = siteList(env).children;
-  assertEqual(items.length, 2);
-  items.forEach(item => assert(item.rawHTML === null, `innerHTML 사용됨: ${item.rawHTML}`));
+  assertEqual(siteList(env).children.length, 2);
+  withDescendants(siteList(env)).forEach(element =>
+    assert(element.rawHTML === null, `innerHTML 사용됨: ${element.rawHTML}`));
+});
+
+test("[popup] 저장된 사이트가 없으면 목록을 비워 둔다", () => {
+  const env = openPopup({ allowedSites: [] });
+  assertEqual(siteList(env).children.length, 0);
 });
 
 test("[popup] 각 사이트 옆에 삭제 버튼이 있다", () => {
