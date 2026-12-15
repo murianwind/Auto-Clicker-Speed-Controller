@@ -17,8 +17,9 @@ function loadContent({ url = NETFLIX_URL, sync = {} } = {}) {
 }
 
 // 판단 함수만 쓰는 테스트는 한 번 불러온 환경을 함께 씁니다.
-const shared = loadContent();
-const fn = name => shared.get(name);
+// 처음 쓸 때 불러와서, content.js 불러오기가 실패해도 그 테스트들만 실패로 남습니다.
+let shared = null;
+const fn = name => (shared = shared || loadContent()).get(name);
 
 // ── 배속 문구 해석 ─────────────────────────────
 [
@@ -198,4 +199,23 @@ test("[wiring] 플렉스에서 사용자가 배속 메뉴를 누르면 강제 �
 
 test("[switch] 전체 기능이 꺼진 상태로 불러오면 DOM 감시를 시작하지 않는다", () => {
   assertEqual(loadContent({ sync: { masterSwitch: false } }).activeObserverCount(), 0);
+});
+
+test("[switch] 전체 기능이 꺼진 상태로 불러오면 영상이 끝나 가도 다음화 처리를 시작하지 않는다", () => {
+  const env = loadContent({ sync: { masterSwitch: false } });
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), false);
+});
+
+test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
+  const env = plexWithSubtitles();
+  playVideo(env);
+  const menu = new MockElement('button', { text: "2x" });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+  env.window.dispatchEvent({ type: 'popstate' });
+  const next = playVideo(env, { src: "blob:video-2" });
+  env.clock.advance(1500);
+  assertEqual(next.playbackRate, 1.25);
 });
