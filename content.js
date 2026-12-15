@@ -29,14 +29,43 @@ function addLog(type, message) {
   });
 }
 
+// ── 판단 함수 (부수효과 없음) ─────────────────────────────────
+function parseKeywords(str) {
+  return (str || "").split(',').map(s => s.trim()).filter(Boolean);
+}
+
+function isSiteMatched(url, sites) {
+  const lowerUrl = url.toLowerCase();
+  return (sites || []).some(site => site && lowerUrl.includes(site.toLowerCase()));
+}
+
+function parseSpeedText(text) {
+  if (text === "보통" || text === "Normal" || text === "Reset") return 1.0;
+  if (/^(\d+)?(\.\d+)?x$/.test(text)) return parseFloat(text.replace('x', ''));
+  return null;
+}
+
+function isNearEnd(video, skipSeconds) {
+  if (!(video.duration > 0) || !isFinite(video.duration)) return false;
+  const remaining = video.duration - video.currentTime;
+  return remaining > 0 && remaining <= skipSeconds;
+}
+
+function resolvePlexRate(hasSub, cfg, userRate, userChanged) {
+  if (userChanged && userRate !== null) return userRate;
+  return hasSub ? cfg.plexYesSub : cfg.plexNoSub;
+}
+
+function speedToLabel(rate) {
+  return rate === 1 ? "보통" : `${rate}x`;
+}
+
 // ── 초기화 ────────────────────────────────────────────────────
 function init() {
   chrome.storage.sync.get(['masterSwitch', 'allowedSites', 'keywords', 'plexNoSub', 'plexYesSub', 'netflixSkipSeconds'], (items) => {
     if (items.masterSwitch === false) return;
-    const currentUrl = window.location.href.toLowerCase();
-    const isMatched = (items.allowedSites || []).some(site => site && currentUrl.includes(site.toLowerCase()));
-    if (isMatched) {
-      config.keywords = (items.keywords || "").split(',').map(s => s.trim());
+    if (isSiteMatched(window.location.href, items.allowedSites)) {
+      config.keywords = parseKeywords(items.keywords);
       config.plexNoSub = items.plexNoSub ? parseFloat(items.plexNoSub) : null;
       config.plexYesSub = items.plexYesSub ? parseFloat(items.plexYesSub) : null;
       config.netflixSkipSeconds = items.netflixSkipSeconds ? parseInt(items.netflixSkipSeconds) : 10;
@@ -52,12 +81,7 @@ function setupInteractionListener() {
     const target = e.target.closest('button, [role="menuitem"], .SelectedMenuItem-menuItemContainer-PNDPtO'); 
     if (!target) return;
     const text = (target.innerText || target.textContent || "").trim();
-    let selected = null;
-    if (text === "보통" || text === "Normal" || text === "Reset") {
-      selected = 1.0;
-    } else if (/^(\d+)?(\.\d+)?x$/.test(text)) { 
-      selected = parseFloat(text.replace('x', ''));
-    }
+    const selected = parseSpeedText(text);
     if (selected !== null && !isNaN(selected)) {
       userTargetRate = selected;
       hasUserChangedSpeed = true;
@@ -184,13 +208,7 @@ function timeUpdateHandler(e) {
   if (isProcessing) return;
 
   const creditFound = window.netflixCreditFound || false;
-  let remainingTrigger = false;
-  if (video.duration > 0 && isFinite(video.duration) && !isNaN(video.duration)) {
-    const remaining = video.duration - video.currentTime;
-    if (remaining > 0 && remaining <= config.netflixSkipSeconds) remainingTrigger = true;
-  }
-
-  if (!creditFound && !remainingTrigger) return;
+  if (!creditFound && !isNearEnd(video, config.netflixSkipSeconds)) return;
 
   isProcessing = true;
   if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
@@ -301,14 +319,9 @@ function startEnforceLoop(video) {
   if (!window.location.hostname.includes('plex')) return;
   enforceInterval = setInterval(() => {
     if (!video) { clearInterval(enforceInterval); return; }
-    let finalRate;
-    if (hasUserChangedSpeed && userTargetRate !== null) {
-      finalRate = userTargetRate;
-    } else {
-      const subElement = document.querySelector('[data-testid="subtitlesStream"]');
-      const hasSub = subElement ? !subElement.innerText.includes('없음') : false;
-      finalRate = hasSub ? config.plexYesSub : config.plexNoSub;
-    }
+    const subElement = document.querySelector('[data-testid="subtitlesStream"]');
+    const hasSub = subElement ? !subElement.innerText.includes('없음') : false;
+    const finalRate = resolvePlexRate(hasSub, config, userTargetRate, hasUserChangedSpeed);
     if (finalRate !== null && !isNaN(finalRate)) {
       if (Math.abs(video.playbackRate - finalRate) > 0.01) video.playbackRate = finalRate;
       syncPlexUI(finalRate);
@@ -329,7 +342,7 @@ function resetUserSession(reason) {
 
 // ── Plex UI 배속 텍스트 동기화 ───────────────────────────────
 function syncPlexUI(rate) {
-  const speedText = rate === 1 ? "보통" : `${rate}x`;
+  const speedText = speedToLabel(rate);
   document.querySelectorAll('button[class*="DisclosureArrowButton-disclosureArrowButton"]').forEach(btn => {
     const textNode = Array.from(btn.childNodes).find(node => node.nodeType === Node.TEXT_NODE);
     if (textNode && (textNode.textContent.trim() === "보통" || /^(\d+)?(\.\d+)?x$/.test(textNode.textContent.trim()))) {
@@ -340,7 +353,7 @@ function syncPlexUI(rate) {
 
 // ── 설정 실시간 반영 ──────────────────────────────────────────
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.keywords) config.keywords = changes.keywords.newValue.split(',').map(s => s.trim());
+  if (changes.keywords) config.keywords = parseKeywords(changes.keywords.newValue);
   if (changes.plexNoSub) config.plexNoSub = parseFloat(changes.plexNoSub.newValue);
   if (changes.plexYesSub) config.plexYesSub = parseFloat(changes.plexYesSub.newValue);
   if (changes.netflixSkipSeconds) config.netflixSkipSeconds = parseInt(changes.netflixSkipSeconds.newValue) || 10;

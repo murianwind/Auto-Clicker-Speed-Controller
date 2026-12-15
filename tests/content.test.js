@@ -1,0 +1,225 @@
+/**
+ * content.js 시나리오: 실제 파일을 vm에서 불러와 확인합니다.
+ * 순수 판단 함수는 env.get('함수이름')으로 꺼내 쓰고,
+ * 동작은 storage 변경, 클릭, DOM 변경을 흘려서 확인합니다.
+ */
+const { test, assert, assertEqual, assertNull } = require('./framework');
+const { loadScripts, MockElement } = require('./harness');
+
+const NETFLIX_URL = "https://www.netflix.com/watch/123";
+const PLEX_URL = "https://app.plex.tv/desktop";
+
+function loadContent({ url = NETFLIX_URL, sync = {} } = {}) {
+  return loadScripts(['content.js'], {
+    url,
+    sync: { allowedSites: ["netflix", "plex"], keywords: "오프닝,줄거리,크레딧", ...sync },
+  });
+}
+
+// 판단 함수만 쓰는 테스트는 한 번 불러온 환경을 함께 씁니다.
+// 처음 쓸 때 불러와서, content.js 불러오기가 실패해도 그 테스트들만 실패로 남습니다.
+let shared = null;
+const fn = name => (shared = shared || loadContent()).get(name);
+
+// ── 배속 문구 해석 ─────────────────────────────
+[
+  ["보통", 1.0], ["Normal", 1.0], ["Reset", 1.0],
+  ["1.5x", 1.5], ["2x", 2.0], ["0.75x", 0.75], [".5x", 0.5],
+].forEach(([text, rate]) => {
+  test(`[speed] '${text}' 문구는 ${rate}배속이다`, () => assertEqual(fn('parseSpeedText')(text), rate));
+});
+test("[speed] 배속이 아닌 문구는 null이다", () => assertNull(fn('parseSpeedText')("다음화")));
+test("[speed] 빈 문구는 null이다", () => assertNull(fn('parseSpeedText')("")));
+
+test("[speed] 사용자가 '1.5x' 메뉴를 누르면 영상 배속이 1.5가 된다", () => {
+  const env = loadContent({ url: PLEX_URL });
+  env.document.video = new MockElement('video', { playbackRate: 1 });
+  const menu = new MockElement('button', { text: "1.5x" });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+  assertEqual(env.document.video.playbackRate, 1.5);
+});
+
+// ── 대상 사이트 판단 ───────────────────────────
+test("[site] 등록한 사이트 문자열이 주소에 있으면 대상이다", () => {
+  assert(fn('isSiteMatched')("https://www.netflix.com/watch/123", ["netflix"]));
+});
+test("[site] 대소문자가 달라도 대상이다", () => {
+  assert(fn('isSiteMatched')("https://www.Netflix.com/watch/123", ["NETFLIX"]));
+});
+test("[site] 등록하지 않은 사이트는 대상이 아니다", () => {
+  assert(!fn('isSiteMatched')("https://www.youtube.com", ["netflix", "plex"]));
+});
+test("[site] 등록한 사이트가 없으면 대상이 아니다", () => {
+  assert(!fn('isSiteMatched')("https://www.netflix.com", []));
+  assert(!fn('isSiteMatched')("https://www.netflix.com", undefined));
+});
+test("[site] 빈 문자열 사이트는 무시한다", () => {
+  assert(!fn('isSiteMatched')("https://www.netflix.com", [""]));
+});
+test("[site] 대상 사이트에서 불러오면 DOM 감시를 시작한다", () => {
+  assertEqual(loadContent().activeObserverCount(), 1);
+});
+test("[site] 대상이 아닌 사이트에서 불러오면 DOM 감시를 시작하지 않는다", () => {
+  assertEqual(loadContent({ url: "https://www.youtube.com/watch" }).activeObserverCount(), 0);
+});
+
+// ── 키워드 해석 ────────────────────────────────
+test("[keywords] 쉼표로 나눈다", () => {
+  const kw = fn('parseKeywords')("오프닝,줄거리,크레딧");
+  assertEqual(kw.join("|"), "오프닝|줄거리|크레딧");
+});
+test("[keywords] 앞뒤 공백을 없앤다", () => {
+  assertEqual(fn('parseKeywords')("오프닝, 줄거리 , 크레딧")[1], "줄거리");
+});
+test("[keywords] 빈 문자열이나 값이 없으면 빈 목록이다", () => {
+  assertEqual(fn('parseKeywords')("").length, 0);
+  assertEqual(fn('parseKeywords')(undefined).length, 0);
+});
+test("[keywords] 빈 항목은 뺀다", () => {
+  assertEqual(fn('parseKeywords')("오프닝,,크레딧").length, 2);
+});
+
+// ── 넷플릭스 종료 임박 판단 ────────────────────
+const video = (duration, currentTime) => ({ duration, currentTime });
+test("[netflix] 남은 시간이 설정값 이하이면 종료 임박이다", () => {
+  assert(fn('isNearEnd')(video(3600, 3591), 10));
+});
+test("[netflix] 남은 시간이 설정값보다 길면 종료 임박이 아니다", () => {
+  assert(!fn('isNearEnd')(video(3600, 3589), 10));
+});
+test("[netflix] 설정값을 20초로 바꾸면 15초 남았을 때 종료 임박이다", () => {
+  assert(fn('isNearEnd')(video(3600, 3585), 20));
+});
+test("[netflix] 길이가 Infinity, NaN, 0이면 종료 임박이 아니다", () => {
+  assert(!fn('isNearEnd')(video(Infinity, 100), 10));
+  assert(!fn('isNearEnd')(video(NaN, 0), 10));
+  assert(!fn('isNearEnd')(video(0, 0), 10));
+});
+test("[netflix] 이미 끝까지 재생했으면 종료 임박이 아니다", () => {
+  assert(!fn('isNearEnd')(video(100, 100), 10));
+});
+
+// ── 플렉스 배속 결정 ───────────────────────────
+const plexConfig = { plexYesSub: 1.25, plexNoSub: 1.5 };
+test("[plex] 사용자가 바꾼 배속이 가장 우선이다", () => {
+  assertEqual(fn('resolvePlexRate')(true, plexConfig, 2.0, true), 2.0);
+});
+test("[plex] 사용자가 바꾸지 않았고 자막이 있으면 자막 있음 배속이다", () => {
+  assertEqual(fn('resolvePlexRate')(true, plexConfig, null, false), 1.25);
+});
+test("[plex] 사용자가 바꾸지 않았고 자막이 없으면 자막 없음 배속이다", () => {
+  assertEqual(fn('resolvePlexRate')(false, plexConfig, null, false), 1.5);
+});
+test("[plex] 바꿨다는 표시만 있고 배속 값이 없으면 자막 기준 배속이다", () => {
+  assertEqual(fn('resolvePlexRate')(false, plexConfig, null, true), 1.5);
+});
+
+// ── 플렉스 배속 표시 문구 ──────────────────────
+[[1, "보통"], [1.5, "1.5x"], [2, "2x"], [0.75, "0.75x"]].forEach(([rate, label]) => {
+  test(`[plexUI] ${rate}배속은 '${label}'로 표시한다`, () => assertEqual(fn('speedToLabel')(rate), label));
+});
+
+// ── 설정 변경 반영 ─────────────────────────────
+test("[storage] 키워드를 바꾸면 바로 반영한다", () => {
+  const env = loadContent();
+  env.chrome.storage.sync.set({ keywords: "오프닝, 크레딧" });
+  assertEqual(env.get('config').keywords.join("|"), "오프닝|크레딧");
+});
+test("[storage] 플렉스 자막 없음 배속을 바꾸면 바로 반영한다", () => {
+  const env = loadContent();
+  env.chrome.storage.sync.set({ plexNoSub: "1.5" });
+  assertEqual(env.get('config').plexNoSub, 1.5);
+});
+test("[storage] 플렉스 자막 있음 배속을 바꾸면 바로 반영한다", () => {
+  const env = loadContent();
+  env.chrome.storage.sync.set({ plexYesSub: "0.75" });
+  assertEqual(env.get('config').plexYesSub, 0.75);
+});
+test("[storage] 넷플릭스 넘기기 시간을 숫자가 아닌 값으로 바꾸면 10초를 쓴다", () => {
+  const env = loadContent();
+  env.chrome.storage.sync.set({ netflixSkipSeconds: "abc" });
+  assertEqual(env.get('config').netflixSkipSeconds, 10);
+});
+test("[storage] 관계없는 값이 바뀌면 설정을 그대로 둔다", () => {
+  const env = loadContent({ sync: { plexNoSub: "1.25" } });
+  env.chrome.storage.sync.set({ someOtherKey: "foo" });
+  assertEqual(env.get('config').keywords.join("|"), "오프닝|줄거리|크레딧");
+  assertEqual(env.get('config').plexNoSub, 1.25);
+});
+
+// ── 호출 경로 연결 ─────────────────────────────
+function playVideo(env, props) {
+  const video = new MockElement('video', {
+    src: "blob:video-1", playbackRate: 1,
+    pause() {}, play: () => Promise.resolve(),
+    ...props,
+  });
+  env.document.video = video;
+  env.mutate(); // 새 영상 감지
+  return video;
+}
+
+test("[wiring] 넷플릭스에서 남은 시간이 설정값 이하로 재생되면 다음화 처리를 시작한다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), true);
+});
+
+test("[wiring] 넷플릭스 넘기기 시간을 3초로 두면 5초 남았을 때 다음화 처리를 시작하지 않는다", () => {
+  const env = loadContent({ sync: { netflixSkipSeconds: 3 } });
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), false);
+});
+
+function plexWithSubtitles() {
+  const env = loadContent({ url: PLEX_URL, sync: { plexYesSub: "1.25", plexNoSub: "1.5" } });
+  env.document.body.append(new MockElement('div', { attrs: { 'data-testid': "subtitlesStream" }, text: "한국어" }));
+  return env;
+}
+
+test("[wiring] 플렉스에서 자막이 있으면 강제 루프가 자막 있음 배속을 적용한다", () => {
+  const env = plexWithSubtitles();
+  const video = playVideo(env);
+  env.clock.advance(1500);
+  assertEqual(video.playbackRate, 1.25);
+});
+
+test("[wiring] 플렉스에서 사용자가 배속 메뉴를 누르면 강제 루프가 그 배속을 유지한다", () => {
+  const env = plexWithSubtitles();
+  const video = playVideo(env);
+  const menu = new MockElement('button', { text: "2x" });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+  env.clock.advance(3000);
+  assertEqual(video.playbackRate, 2);
+});
+
+test("[switch] 전체 기능이 꺼진 상태로 불러오면 DOM 감시를 시작하지 않는다", () => {
+  assertEqual(loadContent({ sync: { masterSwitch: false } }).activeObserverCount(), 0);
+});
+
+test("[switch] 같은 영상이 끝나 갈 때 전체 기능이 켜져 있으면 다음화 처리를 시작하고 꺼져 있으면 시작하지 않는다", () => {
+  const nearEndProcessing = sync => {
+    const env = loadContent({ sync });
+    const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+    video.dispatchEvent({ type: 'timeupdate', target: video });
+    return env.get('isProcessing');
+  };
+  assertEqual(nearEndProcessing({ masterSwitch: true }), true, "켜진 환경(대조군)");
+  assertEqual(nearEndProcessing({ masterSwitch: false }), false, "꺼진 환경");
+});
+
+test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
+  const env = plexWithSubtitles();
+  playVideo(env);
+  const menu = new MockElement('button', { text: "2x" });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+  env.window.dispatchEvent({ type: 'popstate' });
+  const next = playVideo(env, { src: "blob:video-2" });
+  env.clock.advance(1500);
+  assertEqual(next.playbackRate, 1.25);
+});
