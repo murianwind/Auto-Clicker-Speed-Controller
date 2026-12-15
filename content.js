@@ -91,7 +91,7 @@ function startFeatures() {
 function stopFeatures(reason) {
   if (domObserver) { domObserver.disconnect(); domObserver = null; }
   document.removeEventListener('click', handleSpeedMenuClick, true);
-  if (trackedVideo) trackedVideo.removeEventListener('timeupdate', timeUpdateHandler);
+  detachVideoListeners();
   if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
   resetUserSession(reason);
 }
@@ -146,7 +146,7 @@ function startObserver() {
           }, 2000);
         }
         window.netflixCreditFound = false;
-        if (trackedVideo) trackedVideo.removeEventListener('timeupdate', timeUpdateHandler);
+        detachVideoListeners();
         trackedVideo = video;
         startEnforceLoop(video);
         if (window.location.hostname.includes('netflix')) {
@@ -155,10 +155,8 @@ function startObserver() {
         // 새 영상 시작 시 전체화면 시도
         tryRequestFullscreen();
 
-        // 일시정지 후 재생 시 전체화면 시도
-        video.addEventListener('play', () => {
-          tryRequestFullscreen();
-        });
+        // 일시정지 후 재생 시 전체화면 시도 (이름 있는 함수라 영상이 바뀔 때 뗄 수 있습니다)
+        video.addEventListener('play', tryRequestFullscreen);
       }
     } else if (lastVideoSrc !== "") {
       lastVideoSrc = "";
@@ -172,6 +170,13 @@ function startObserver() {
     if (!isProcessing) handleGenericButtons();
   });
   domObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+// 지금 추적 중인 영상에 붙인 리스너를 뗍니다. (같은 요소에 src만 바뀌어도 쌓이지 않도록)
+function detachVideoListeners() {
+  if (!trackedVideo) return;
+  trackedVideo.removeEventListener('timeupdate', timeUpdateHandler);
+  trackedVideo.removeEventListener('play', tryRequestFullscreen);
 }
 
 // ── 전체화면 전환 ─────────────────────────────────────────────

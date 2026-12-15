@@ -429,6 +429,46 @@ test("[netflix-skip] 재시도 중 오프닝 버튼이 줄거리 버튼으로 �
   assertEqual(recap.clickCount, 2, "줄거리 버튼으로 재시도");
 });
 
+// ── 재생 시 전체화면 시도 (#2) ─────────────────
+/** 전체화면 요청 횟수를 세도록 documentElement를 바꿉니다. */
+function countFullscreenRequests(env) {
+  const counter = { count: 0 };
+  env.document.documentElement.requestFullscreen = () => { counter.count++; return Promise.resolve(); };
+  return counter;
+}
+
+test("[play] 같은 영상 요소에서 src만 여러 번 바뀌어도 재생 감지는 하나만 붙는다", () => {
+  const env = loadContent();
+  const video = playVideo(env);
+  ["blob:video-2", "blob:video-3", "blob:video-4"].forEach(src => { video.src = src; env.mutate(); });
+  assertEqual(video.listenerCount('play'), 1);
+});
+
+test("[play] 일시정지 후 다시 재생하면 전체화면을 한 번만 시도한다", () => {
+  const env = loadContent();
+  const video = playVideo(env);
+  ["blob:video-2", "blob:video-3"].forEach(src => { video.src = src; env.mutate(); });
+  const requests = countFullscreenRequests(env);
+  video.dispatchEvent({ type: 'play', target: video });
+  assertEqual(requests.count, 1);
+});
+
+test("[play] 다른 영상 요소로 바뀌면 이전 요소의 재생 감지를 뗀다", () => {
+  const env = loadContent();
+  const first = playVideo(env);
+  playVideo(env, { src: "blob:video-2" });
+  assertEqual(first.listenerCount('play'), 0);
+});
+
+test("[play] 전체 기능을 끄면 재생 감지를 떼어 전체화면을 시도하지 않는다", () => {
+  const env = loadContent();
+  const video = playVideo(env);
+  setMasterSwitch(env, false);
+  const requests = countFullscreenRequests(env);
+  video.dispatchEvent({ type: 'play', target: video });
+  assertEqual(requests.count, 0);
+});
+
 test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
   const env = plexWithSubtitles();
   playVideo(env);
