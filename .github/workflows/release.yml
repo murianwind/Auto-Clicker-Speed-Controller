@@ -38,6 +38,7 @@ jobs:
           mv tmp.json manifest.json
 
       - name: Create zip
+        id: zip
         env:
           TAG: ${{ steps.version.outputs.TAG }}
         run: |
@@ -48,10 +49,10 @@ jobs:
             manifest.json \
             popup.html \
             popup.js
-          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload zip to release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP_NAME }}
+          files: ${{ steps.zip.outputs.ZIP_NAME }}
           tag_name: ${{ github.event.release.tag_name }}
