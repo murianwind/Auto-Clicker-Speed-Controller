@@ -18,7 +18,7 @@ jobs:
       - name: Run tests
         run: |
           set +e
-          node content.test.js 2>&1 | tee test-output.txt
+          node tests/run.js 2>&1 | tee test-output.txt
           TEST_EXIT=${PIPESTATUS[0]}
           echo "TEST_EXIT=$TEST_EXIT" >> $GITHUB_ENV
           exit $TEST_EXIT

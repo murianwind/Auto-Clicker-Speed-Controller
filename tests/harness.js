@@ -1,0 +1,285 @@
+/**
+ * 실제 확장 프로그램 스크립트(content.js, background.js 등)를 Node vm 컨텍스트에서
+ * 그대로 실행하기 위한 테스트 환경입니다.
+ *
+ * 브라우저 API(chrome.*, document, window, MutationObserver, 타이머)는 최소한의 가짜로
+ * 대체합니다. 스크립트 최상위의 let/const/function은 env.get('이름')으로 읽을 수 있습니다.
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+
+// ── 가짜 타이머: advance(ms)로 시간을 직접 흘립니다 ──────────────
+class FakeClock {
+  constructor() {
+    this.now = 0;
+    this.timers = new Map();
+    this.nextId = 1;
+  }
+
+  setTimeout(fn, ms = 0) {
+    return this._add(fn, ms, null);
+  }
+
+  setInterval(fn, ms = 0) {
+    return this._add(fn, ms, Math.max(ms, 1));
+  }
+
+  clear(id) {
+    this.timers.delete(id);
+  }
+
+  advance(ms) {
+    const end = this.now + ms;
+    for (;;) {
+      const next = this._nextDue(end);
+      if (!next) break;
+      const [id, timer] = next;
+      this.now = timer.at;
+      if (timer.interval) timer.at += timer.interval;
+      else this.timers.delete(id);
+      timer.fn();
+    }
+    this.now = end;
+  }
+
+  _add(fn, ms, interval) {
+    const id = this.nextId++;
+    this.timers.set(id, { fn, at: this.now + ms, interval });
+    return id;
+  }
+
+  _nextDue(end) {
+    let next = null;
+    for (const entry of this.timers) {
+      if (entry[1].at <= end && (!next || entry[1].at < next[1].at)) next = entry;
+    }
+    return next;
+  }
+}
+
+// ── 가짜 이벤트 대상 ─────────────────────────────────────────────
+class MockEventTarget {
+  constructor() {
+    this.listeners = {};
+  }
+
+  addEventListener(type, fn) {
+    (this.listeners[type] = this.listeners[type] || []).push(fn);
+  }
+
+  removeEventListener(type, fn) {
+    this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn);
+  }
+
+  dispatchEvent(event) {
+    (this.listeners[event.type] || []).slice().forEach(fn => fn(event));
+  }
+}
+
+// ── 가짜 DOM 요소 ────────────────────────────────────────────────
+// 지원하는 셀렉터: 태그, .클래스, [이름="값"], [이름*="값"]의 조합과 쉼표 목록
+const SIMPLE_SELECTOR = /^([a-z]*)(?:\.([\w-]+))?(?:\[([\w-]+)(\*?)="([^"]*)"\])?$/i;
+
+class MockElement extends MockEventTarget {
+  constructor(tag, { attrs = {}, text = "", className = "", visible = true, ...props } = {}) {
+    super();
+    this.tagName = tag.toUpperCase();
+    this.attrs = attrs;
+    this.className = className;
+    this.innerText = text;
+    this.textContent = text;
+    this.offsetParent = visible ? {} : null;
+    this.children = [];
+    this.childNodes = [];
+    this.parent = null;
+    this.clickCount = 0;
+    Object.assign(this, props);
+  }
+
+  append(...children) {
+    children.forEach(child => {
+      child.parent = this;
+      this.children.push(child);
+      this.childNodes.push(child);
+    });
+    return this;
+  }
+
+  click() {
+    this.clickCount++;
+  }
+
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 100, height: 30 };
+  }
+
+  matches(selector) {
+    return selector.split(',').some(part => this._matchesSimple(part.trim()));
+  }
+
+  closest(selector) {
+    for (let el = this; el; el = el.parent) {
+      if (el.matches(selector)) return el;
+    }
+    return null;
+  }
+
+  querySelectorAll(selector) {
+    const found = [];
+    const walk = el => el.children.forEach(child => {
+      if (child.matches(selector)) found.push(child);
+      walk(child);
+    });
+    walk(this);
+    return found;
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+
+  _matchesSimple(selector) {
+    const m = selector.match(SIMPLE_SELECTOR);
+    if (!m) throw new Error(`테스트 DOM이 지원하지 않는 셀렉터: ${selector}`);
+    const [, tag, cls, attr, contains, value] = m;
+    if (tag && this.tagName !== tag.toUpperCase()) return false;
+    if (cls && !this.className.split(/\s+/).includes(cls)) return false;
+    if (attr) {
+      const actual = attr === 'class' ? this.className : this.attrs[attr];
+      if (actual === undefined) return false;
+      return contains ? String(actual).includes(value) : String(actual) === value;
+    }
+    return true;
+  }
+}
+
+// ── chrome.storage 가짜 ──────────────────────────────────────────
+function createStorageArea(areaName, data, listeners) {
+  return {
+    data,
+    get(keys, cb) {
+      const result = {};
+      if (Array.isArray(keys)) {
+        keys.forEach(k => { if (k in data) result[k] = data[k]; });
+      } else if (typeof keys === 'string') {
+        if (keys in data) result[keys] = data[keys];
+      } else {
+        Object.entries(keys || {}).forEach(([k, fallback]) => {
+          result[k] = k in data ? data[k] : fallback;
+        });
+      }
+      cb(result);
+    },
+    set(items, cb) {
+      const changes = {};
+      Object.entries(items).forEach(([k, v]) => {
+        changes[k] = { oldValue: data[k], newValue: v };
+        data[k] = v;
+      });
+      listeners.forEach(fn => fn(changes, areaName));
+      if (cb) cb();
+    },
+  };
+}
+
+function createChrome({ sync, local }) {
+  const changeListeners = [];
+  const startupListeners = [];
+  return {
+    storage: {
+      sync: createStorageArea('sync', { ...sync }, changeListeners),
+      local: createStorageArea('local', { ...local }, changeListeners),
+      onChanged: { addListener: fn => changeListeners.push(fn) },
+    },
+    runtime: {
+      onStartup: {
+        addListener: fn => startupListeners.push(fn),
+        fire: () => startupListeners.forEach(fn => fn()),
+      },
+    },
+  };
+}
+
+// ── 스크립트 실행 환경 ───────────────────────────────────────────
+/**
+ * 주어진 스크립트 파일들을 새 vm 컨텍스트에서 순서대로 실행합니다.
+ * @param {string[]} files 저장소 루트 기준 파일 이름
+ * @param {{url?: string, sync?: object, local?: object}} options
+ */
+function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}, local = {} } = {}) {
+  const clock = new FakeClock();
+  const observers = [];
+  const chrome = createChrome({ sync, local });
+
+  const body = new MockElement('body');
+  const documentElement = new MockElement('html');
+  documentElement.requestFullscreen = () => Promise.resolve();
+
+  const document = new MockEventTarget();
+  Object.assign(document, {
+    body,
+    documentElement,
+    fullscreenElement: null,
+    video: null,
+    querySelector: sel => (sel === 'video' ? document.video : body.querySelector(sel)),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+  });
+
+  const window = new MockEventTarget();
+  Object.assign(window, {
+    location: { href: url, hostname: new URL(url).hostname },
+    history: { backCount: 0, back() { this.backCount++; } },
+  });
+
+  class MockMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.observing = false;
+      observers.push(this);
+    }
+    observe() { this.observing = true; }
+    disconnect() { this.observing = false; }
+  }
+
+  class MockMouseEvent {
+    constructor(type, init) { this.type = type; Object.assign(this, init); }
+  }
+
+  const ctx = vm.createContext({
+    chrome,
+    document,
+    window,
+    console,
+    MutationObserver: MockMutationObserver,
+    MouseEvent: MockMouseEvent,
+    Node: { TEXT_NODE: 3 },
+    setTimeout: (fn, ms) => clock.setTimeout(fn, ms),
+    setInterval: (fn, ms) => clock.setInterval(fn, ms),
+    clearTimeout: id => clock.clear(id),
+    clearInterval: id => clock.clear(id),
+  });
+
+  files.forEach(file => {
+    const code = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    vm.runInContext(code, ctx, { filename: file });
+  });
+
+  return {
+    ctx,
+    chrome,
+    clock,
+    document,
+    window,
+    observers,
+    /** 스크립트 최상위 변수나 함수의 현재 값을 읽습니다. */
+    get: name => vm.runInContext(name, ctx),
+    /** 감시 중인 MutationObserver 콜백을 실행합니다 (DOM 변경 한 번). */
+    mutate: () => observers.filter(o => o.observing).forEach(o => o.callback([])),
+    activeObserverCount: () => observers.filter(o => o.observing).length,
+  };
+}
+
+module.exports = { loadScripts, MockElement };
