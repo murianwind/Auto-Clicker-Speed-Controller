@@ -323,6 +323,61 @@ test("[switch] 대상이 아닌 사이트에서는 켜도 DOM 감시를 시작�
   assertEqual(env.document.listenerCount('click'), 0);
 });
 
+// ── 넷플릭스 오프닝/줄거리 건너뛰기 재시도 (#1) ─
+function netflixSkipButton(env) {
+  const button = new MockElement('button', { text: "오프닝 건너뛰기" });
+  env.document.body.append(button);
+  return button;
+}
+
+const skipClickLogs = env => (env.chrome.storage.local.data.debugLogs || [])
+  .filter(line => line.includes('[자동클릭]') && line.includes('오프닝 건너뛰기'));
+
+test("[netflix-skip] 건너뛰기 버튼이 보이는 동안 화면이 여러 번 바뀌어도 한 번만 누르고 재시도도 하나만 돈다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  for (let i = 0; i < 5; i++) env.mutate();
+  assertEqual(button.clickCount, 1, "화면 변화 5번에 바로 누르기");
+  env.clock.advance(400);
+  assertEqual(button.clickCount, 2, "첫 재시도 1번");
+});
+
+test("[netflix-skip] 건너뛰기 버튼이 보이는 동안 화면이 여러 번 바뀌어도 클릭 로그는 한 번만 남긴다", () => {
+  const env = loadContent();
+  netflixSkipButton(env);
+  for (let i = 0; i < 5; i++) env.mutate();
+  assertEqual(skipClickLogs(env).length, 1);
+});
+
+test("[netflix-skip] 버튼이 계속 남아 있으면 400ms 간격으로 8번까지만 다시 누른다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.mutate();
+  env.clock.advance(400 * 12);
+  assertEqual(button.clickCount, 1 + 8);
+});
+
+test("[netflix-skip] 버튼이 사라지면 재시도를 멈추고, 다시 나타나면 다시 누른다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.mutate();
+  button.offsetParent = null; // 화면에서 사라짐
+  env.clock.advance(400 * 3);
+  assertEqual(button.clickCount, 1, "사라진 뒤에는 누르지 않음");
+  button.offsetParent = {};
+  env.mutate();
+  assertEqual(button.clickCount, 2, "다시 나타나면 누름");
+});
+
+test("[netflix-skip] 재시도 중에 전체 기능을 끄면 더 누르지 않는다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.mutate();
+  setMasterSwitch(env, false);
+  env.clock.advance(400 * 5);
+  assertEqual(button.clickCount, 1);
+});
+
 test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
   const env = plexWithSubtitles();
   playVideo(env);
