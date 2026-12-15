@@ -201,11 +201,15 @@ test("[switch] 전체 기능이 꺼진 상태로 불러오면 DOM 감시를 시�
   assertEqual(loadContent({ sync: { masterSwitch: false } }).activeObserverCount(), 0);
 });
 
-test("[switch] 전체 기능이 꺼진 상태로 불러오면 영상이 끝나 가도 다음화 처리를 시작하지 않는다", () => {
-  const env = loadContent({ sync: { masterSwitch: false } });
-  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
-  video.dispatchEvent({ type: 'timeupdate', target: video });
-  assertEqual(env.get('isProcessing'), false);
+test("[switch] 같은 영상이 끝나 갈 때 전체 기능이 켜져 있으면 다음화 처리를 시작하고 꺼져 있으면 시작하지 않는다", () => {
+  const nearEndProcessing = sync => {
+    const env = loadContent({ sync });
+    const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+    video.dispatchEvent({ type: 'timeupdate', target: video });
+    return env.get('isProcessing');
+  };
+  assertEqual(nearEndProcessing({ masterSwitch: true }), true, "켜진 환경(대조군)");
+  assertEqual(nearEndProcessing({ masterSwitch: false }), false, "꺼진 환경");
 });
 
 test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
