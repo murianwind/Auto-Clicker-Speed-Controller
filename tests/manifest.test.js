@@ -83,6 +83,8 @@ test('[manifest] 정규식 리터럴 속 따옴표와 중괄호는 문자열이�
 
 test('[manifest] 나눗셈 /는 정규식으로 보지 않는다', () => {
   assert(usesPermission('const half = total / 2; chrome.storage.sync.get(k, cb); const q = n / 4;', 'storage'), '나눗셈');
+  assert(usesPermission('i++ / 2; chrome.storage.sync.get(k, cb); j / 3;', 'storage'), '후위 ++ 뒤 나눗셈');
+  assert(usesPermission('i-- / 2; chrome.storage.sync.get(k, cb); j / 3;', 'storage'), '후위 -- 뒤 나눗셈');
 });
 
 test('[manifest] 중첩 템플릿의 ${} 안 호출도 쓰는 것으로 본다', () => {

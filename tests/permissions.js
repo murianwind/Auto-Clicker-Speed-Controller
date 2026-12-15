@@ -58,6 +58,7 @@ function codeOnly(source) {
   };
   const regexCanStart = () => {
     const code = out.trimEnd();
+    if (/(?:\+\+|--)$/.test(code)) return false; // 후위 i++ / i-- 뒤의 /는 나눗셈입니다.
     return code === '' || REGEX_AFTER_CHARS.includes(code[code.length - 1]) || REGEX_AFTER_KEYWORDS.test(code);
   };
   while (i < source.length) {
