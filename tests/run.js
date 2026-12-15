@@ -4,11 +4,17 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { report } = require('./framework');
+const { recordLoadFailure, report } = require('./framework');
 
 fs.readdirSync(__dirname)
   .filter(name => name.endsWith('.test.js'))
   .sort()
-  .forEach(name => require(path.join(__dirname, name)));
+  .forEach(name => {
+    try {
+      require(path.join(__dirname, name));
+    } catch (e) {
+      recordLoadFailure(name, e);
+    }
+  });
 
 if (report() > 0) process.exit(1);

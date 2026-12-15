@@ -146,3 +146,56 @@ test("[storage] 관계없는 값이 바뀌면 설정을 그대로 둔다", () =>
   assertEqual(env.get('config').keywords.join("|"), "오프닝|줄거리|크레딧");
   assertEqual(env.get('config').plexNoSub, 1.25);
 });
+
+// ── 호출 경로 연결 ─────────────────────────────
+function playVideo(env, props) {
+  const video = new MockElement('video', {
+    src: "blob:video-1", playbackRate: 1,
+    pause() {}, play: () => Promise.resolve(),
+    ...props,
+  });
+  env.document.video = video;
+  env.mutate(); // 새 영상 감지
+  return video;
+}
+
+test("[wiring] 넷플릭스에서 남은 시간이 설정값 이하로 재생되면 다음화 처리를 시작한다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), true);
+});
+
+test("[wiring] 넷플릭스 넘기기 시간을 3초로 두면 5초 남았을 때 다음화 처리를 시작하지 않는다", () => {
+  const env = loadContent({ sync: { netflixSkipSeconds: 3 } });
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), false);
+});
+
+function plexWithSubtitles() {
+  const env = loadContent({ url: PLEX_URL, sync: { plexYesSub: "1.25", plexNoSub: "1.5" } });
+  env.document.body.append(new MockElement('div', { attrs: { 'data-testid': "subtitlesStream" }, text: "한국어" }));
+  return env;
+}
+
+test("[wiring] 플렉스에서 자막이 있으면 강제 루프가 자막 있음 배속을 적용한다", () => {
+  const env = plexWithSubtitles();
+  const video = playVideo(env);
+  env.clock.advance(1500);
+  assertEqual(video.playbackRate, 1.25);
+});
+
+test("[wiring] 플렉스에서 사용자가 배속 메뉴를 누르면 강제 루프가 그 배속을 유지한다", () => {
+  const env = plexWithSubtitles();
+  const video = playVideo(env);
+  const menu = new MockElement('button', { text: "2x" });
+  env.document.body.append(menu);
+  env.document.dispatchEvent({ type: 'click', target: menu });
+  env.clock.advance(3000);
+  assertEqual(video.playbackRate, 2);
+});
+
+test("[switch] 전체 기능이 꺼진 상태로 불러오면 DOM 감시를 시작하지 않는다", () => {
+  assertEqual(loadContent({ sync: { masterSwitch: false } }).activeObserverCount(), 0);
+});

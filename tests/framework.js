@@ -6,11 +6,19 @@ const results = [];
 
 function test(name, fn) {
   try {
-    fn();
+    const returned = fn();
+    if (returned && typeof returned.then === 'function') {
+      throw new Error("비동기 테스트는 지원하지 않습니다. 가짜 시계(clock.advance)로 동기 실행하세요.");
+    }
     results.push({ ok: true, name });
   } catch (e) {
     results.push({ ok: false, name, error: e.message });
   }
+}
+
+/** 테스트 파일을 불러오다 예외가 나도 요약 줄이 나오도록 실패 하나로 기록합니다. */
+function recordLoadFailure(file, error) {
+  results.push({ ok: false, name: `[load] ${file} 불러오기`, error: error.message });
 }
 
 function assert(condition, msg) {
@@ -37,4 +45,4 @@ function report() {
   return failed;
 }
 
-module.exports = { test, assert, assertEqual, assertNull, report };
+module.exports = { test, assert, assertEqual, assertNull, recordLoadFailure, report };
