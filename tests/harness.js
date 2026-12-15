@@ -345,8 +345,10 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
     notifyMutation: () => notifyMutation(),
     /** DOM 변경 한 번 뒤 화면 변화 묶음 시간이 지나 확인까지 끝난 상태로 만듭니다. */
     mutate: () => {
+      const batchMs = vm.runInContext("typeof DOM_BATCH_MS === 'number' ? DOM_BATCH_MS : null", ctx);
+      if (batchMs === null) throw new Error("mutate()는 DOM_BATCH_MS 상수가 있는 스크립트(content.js)에서만 씁니다.");
       notifyMutation();
-      clock.advance(vm.runInContext("typeof DOM_BATCH_MS === 'number' ? DOM_BATCH_MS : 0", ctx));
+      clock.advance(batchMs);
     },
     activeObserverCount: () => observers.filter(o => o.observing).length,
   };

@@ -475,6 +475,35 @@ test("[batch] 확인을 기다리는 중에 전체 기능을 끄면 그 확인�
   assertEqual(button.clickCount, 0);
 });
 
+test("[batch] 확인을 기다리는 중에 껐다 바로 켜도 다음 변화에서 화면 확인은 한 번만 한다", () => {
+  const env = loadContent();
+  const reads = countBodyTextReads(env);
+  env.notifyMutation();
+  setMasterSwitch(env, false);
+  setMasterSwitch(env, true);
+  env.notifyMutation();
+  env.clock.advance(300);
+  assertEqual(reads.count, 1);
+});
+
+test("[batch] 오류 코드 NSES-UHX가 보이면 300ms 뒤 뒤로 가고 버튼은 누르지 않는다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.document.body.innerText = "오류 NSES-UHX";
+  env.notifyMutation();
+  assertEqual(env.window.history.backCount, 0, "바뀐 즉시는 확인하지 않음");
+  env.clock.advance(300);
+  assertEqual(env.window.history.backCount, 1);
+  assertEqual(button.clickCount, 0);
+});
+
+test("[batch] 화면 변화 묶음 시간 상수가 없는 스크립트에서 mutate()를 쓰면 조용히 넘어가지 않고 오류를 낸다", () => {
+  const env = loadScripts(['background.js'], {});
+  let error = null;
+  try { env.mutate(); } catch (e) { error = e; }
+  assert(error && /DOM_BATCH_MS/.test(error.message), String(error));
+});
+
 // ── 재생 시 전체화면 시도 (#2) ─────────────────
 /** 전체화면 요청 횟수를 세도록 documentElement를 바꿉니다. */
 function countFullscreenRequests(env) {
