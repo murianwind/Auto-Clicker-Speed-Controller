@@ -198,9 +198,18 @@ class MockElement extends MockEventTarget {
 }
 
 // ── chrome.storage 가짜 ──────────────────────────────────────────
+// 기본은 get 콜백을 바로 부르고, holdGets() 뒤에는 읽은 값을 보관했다가 releaseGets()에서 부릅니다.
+// (실제 chrome.storage처럼 읽기와 콜백 사이에 다른 변경이 끼어드는 상황을 만들 때 씁니다.)
 function createStorageArea(areaName, data, listeners) {
+  let heldGets = null;
   return {
     data,
+    holdGets() { heldGets = []; },
+    releaseGets() {
+      const pending = heldGets || [];
+      heldGets = null;
+      pending.forEach(run => run());
+    },
     get(keys, cb) {
       const result = {};
       if (Array.isArray(keys)) {
@@ -212,7 +221,8 @@ function createStorageArea(areaName, data, listeners) {
           result[k] = k in data ? data[k] : fallback;
         });
       }
-      cb(result);
+      if (heldGets) heldGets.push(() => cb(result));
+      else cb(result);
     },
     set(items, cb) {
       const changes = {};

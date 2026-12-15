@@ -279,6 +279,32 @@ test("[switch] 이미 켜진 상태에서 켜짐을 저장해도 DOM 감시와 �
   assertEqual(env.document.listenerCount('click'), 1);
 });
 
+test("[switch] 켜자마자 설정을 다 읽기 전에 끄면 감시를 시작하지 않는다", () => {
+  const env = loadContent({ url: PLEX_URL, sync: { masterSwitch: false } });
+  env.chrome.storage.sync.holdGets();
+  setMasterSwitch(env, true);   // 켜짐: 설정 읽기를 시작했지만 아직 콜백 전
+  setMasterSwitch(env, false);  // 바로 꺼짐
+  env.chrome.storage.sync.releaseGets(); // 켜짐 때 읽은 값으로 콜백이 늦게 도착
+  assertEqual(env.activeObserverCount(), 0);
+  assertEqual(env.document.listenerCount('click'), 0);
+});
+
+test("[switch] 넷플릭스를 보다가 껐다 켜면 같은 영상에 종료 임박 감지가 하나만 붙는다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  setMasterSwitch(env, false);
+  setMasterSwitch(env, true);
+  env.mutate();
+  assertEqual(video.listenerCount('timeupdate'), 1);
+});
+
+test("[switch] 끄면 디버그 로그에 세션 초기화 이유를 남긴다", () => {
+  const env = loadContent();
+  setMasterSwitch(env, false);
+  const logs = env.chrome.storage.local.data.debugLogs || [];
+  assert(logs.some(line => line.includes('마스터 스위치 OFF')), logs.join('\n'));
+});
+
 test("[switch] 대상이 아닌 사이트에서는 켜도 DOM 감시를 시작하지 않는다", () => {
   const env = loadContent({ url: "https://www.youtube.com", sync: { masterSwitch: false } });
   setMasterSwitch(env, true);

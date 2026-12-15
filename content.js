@@ -64,7 +64,8 @@ function speedToLabel(rate) {
 // ── 초기화 ────────────────────────────────────────────────────
 function init() {
   chrome.storage.sync.get(['masterSwitch', 'allowedSites', 'keywords', 'plexNoSub', 'plexYesSub', 'netflixSkipSeconds'], (items) => {
-    if (items.masterSwitch === false) return;
+    // 설정을 읽는 동안 꺼졌으면(config.masterSwitch가 false) 늦게 도착한 값으로 다시 켜지 않습니다.
+    if (items.masterSwitch === false || !config.masterSwitch) return;
     if (isSiteMatched(window.location.href, items.allowedSites)) {
       config.keywords = parseKeywords(items.keywords);
       config.plexNoSub = items.plexNoSub ? parseFloat(items.plexNoSub) : null;
@@ -345,6 +346,7 @@ function startEnforceLoop(video) {
 
 // ── 세션 리셋 ─────────────────────────────────────────────────
 function resetUserSession(reason) {
+  addLog('세션초기화', reason);
   userTargetRate = null;
   hasUserChangedSpeed = false;
   lastVideoSrc = "";
@@ -372,7 +374,8 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.plexYesSub) config.plexYesSub = parseFloat(changes.plexYesSub.newValue);
   if (changes.netflixSkipSeconds) config.netflixSkipSeconds = parseInt(changes.netflixSkipSeconds.newValue) || 10;
   if (changes.masterSwitch) {
-    if (changes.masterSwitch.newValue === false) stopFeatures("마스터 스위치 OFF");
+    config.masterSwitch = changes.masterSwitch.newValue !== false;
+    if (!config.masterSwitch) stopFeatures("마스터 스위치 OFF");
     else init();
   }
 });
