@@ -289,6 +289,17 @@ test("[switch] 켜자마자 설정을 다 읽기 전에 끄면 감시를 시작�
   assertEqual(env.document.listenerCount('click'), 0);
 });
 
+test("[switch] 설정을 다 읽기 전에 켜고 끄고 다시 켜도 감시와 클릭 감지는 하나씩만 둔다", () => {
+  const env = loadContent({ url: PLEX_URL, sync: { masterSwitch: false } });
+  env.chrome.storage.sync.holdGets();
+  setMasterSwitch(env, true);
+  setMasterSwitch(env, false);
+  setMasterSwitch(env, true);
+  env.chrome.storage.sync.releaseGets(); // 켜짐 두 번의 읽기 콜백이 늦게 함께 도착
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
+});
+
 test("[switch] 넷플릭스를 보다가 껐다 켜면 같은 영상에 종료 임박 감지가 하나만 붙는다", () => {
   const env = loadContent();
   const video = playVideo(env, { duration: 3600, currentTime: 100 });
