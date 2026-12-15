@@ -11,9 +11,12 @@ let netflixProcessingTimer = null;
 let trackedVideo = null;
 let domObserver = null;
 let netflixSkipRetryTimer = null;
+let domBatchTimer = null;
 
 const NETFLIX_SKIP_RETRY_MS = 400;
 const NETFLIX_SKIP_MAX_RETRIES = 8;
+// 화면 변화를 이 시간만큼 모아 한 번만 확인합니다. (변화가 계속돼도 이 간격마다는 확인)
+const DOM_BATCH_MS = 300;
 
 const NETFLIX_NEXT_PATH = "M22 3h-2v18h2zm-17.71.62C3.29 3 2 3.72 2 4.89v14.22a1.5 1.5 0 0 0 2.29 1.27l11.54-7.1a1.5 1.5 0 0 0 0-2.56zM4 18.2V5.79L14.1 12z";
 const MAX_LOG = 100;
@@ -90,6 +93,7 @@ function startFeatures() {
 
 function stopFeatures(reason) {
   if (domObserver) { domObserver.disconnect(); domObserver = null; }
+  cancelDomCheck();
   document.removeEventListener('click', handleSpeedMenuClick, true);
   detachVideoListeners();
   if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
@@ -115,61 +119,78 @@ function handleSpeedMenuClick(e) {
 
 // ── DOM 변경 감시 ─────────────────────────────────────────────
 function startObserver() {
-  domObserver = new MutationObserver(() => {
-    if (document.body.innerText.includes("NSES-UHX")) { window.history.back(); return; }
-
-    // 마지막 화 이후 크레딧 화면("다음 화" 버튼)이 나타나면 뒤로가기
-    if (window.location.hostname.includes('netflix')) {
-      const seamlessBtn = document.querySelector('[data-uia="next-episode-seamless-button"]');
-      if (seamlessBtn) {
-        addLog('자동이동', '마지막 화 크레딧 화면 감지 - 뒤로가기');
-        window.history.back();
-        return;
-      }
-    }
-
-    const video = document.querySelector('video');
-    if (video) {
-      if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
-      if (video.src !== lastVideoSrc) {
-        lastVideoSrc = video.src;
-        // [FIX] 영상 전환이 확인된 시점: 길게 걸려있는 잠금(최대 12초)을 2초 유예로 단축합니다.
-        // - 즉시 풀지 않는 이유: 전환 직후 잔여 UI를 중복 클릭하던 Plex 문제 방지 (2초 유예 유지)
-        // - 12초를 그대로 두지 않는 이유: 로그 실측 결과, 새 영상 시작 직후 뜨는
-        //   오프닝/줄거리 건너뛰기 버튼의 첫 감지가 정확히 잠금 만료 시점(12~13초 후)까지
-        //   지연되어 버튼을 놓치는 문제가 확인됨 (4:00:22→4:00:34, 10:51:08→10:51:21)
-        if (isProcessing) {
-          if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
-          netflixProcessingTimer = setTimeout(() => {
-            isProcessing = false;
-            netflixProcessingTimer = null;
-          }, 2000);
-        }
-        window.netflixCreditFound = false;
-        detachVideoListeners();
-        trackedVideo = video;
-        startEnforceLoop(video);
-        if (window.location.hostname.includes('netflix')) {
-          video.addEventListener('timeupdate', timeUpdateHandler);
-        }
-        // 새 영상 시작 시 전체화면 시도
-        tryRequestFullscreen();
-
-        // 일시정지 후 재생 시 전체화면 시도 (이름 있는 함수라 영상이 바뀔 때 뗄 수 있습니다)
-        video.addEventListener('play', handleVideoPlay);
-      }
-    } else if (lastVideoSrc !== "") {
-      lastVideoSrc = "";
-      if (!sessionCheckTimeout) {
-        sessionCheckTimeout = setTimeout(() => {
-          if (!document.querySelector('video')) resetUserSession("재생창 이탈");
-          sessionCheckTimeout = null;
-        }, 30000);
-      }
-    }
-    if (!isProcessing) handleGenericButtons();
-  });
+  domObserver = new MutationObserver(scheduleDomCheck);
   domObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+// 화면 변화가 오면 확인을 DOM_BATCH_MS 뒤로 한 번만 예약합니다.
+// 마지막 변화부터 다시 기다리지 않으므로, 화면이 쉬지 않고 바뀌어도 확인이 밀리지 않습니다.
+function scheduleDomCheck() {
+  if (domBatchTimer) return;
+  domBatchTimer = setTimeout(() => {
+    domBatchTimer = null;
+    checkDom();
+  }, DOM_BATCH_MS);
+}
+
+function cancelDomCheck() {
+  if (domBatchTimer) { clearTimeout(domBatchTimer); domBatchTimer = null; }
+}
+
+// 모인 화면 변화를 한 번에 확인합니다.
+function checkDom() {
+  if (document.body.innerText.includes("NSES-UHX")) { window.history.back(); return; }
+
+  // 마지막 화 이후 크레딧 화면("다음 화" 버튼)이 나타나면 뒤로가기
+  if (window.location.hostname.includes('netflix')) {
+    const seamlessBtn = document.querySelector('[data-uia="next-episode-seamless-button"]');
+    if (seamlessBtn) {
+      addLog('자동이동', '마지막 화 크레딧 화면 감지 - 뒤로가기');
+      window.history.back();
+      return;
+    }
+  }
+
+  const video = document.querySelector('video');
+  if (video) {
+    if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
+    if (video.src !== lastVideoSrc) {
+      lastVideoSrc = video.src;
+      // [FIX] 영상 전환이 확인된 시점: 길게 걸려있는 잠금(최대 12초)을 2초 유예로 단축합니다.
+      // - 즉시 풀지 않는 이유: 전환 직후 잔여 UI를 중복 클릭하던 Plex 문제 방지 (2초 유예 유지)
+      // - 12초를 그대로 두지 않는 이유: 로그 실측 결과, 새 영상 시작 직후 뜨는
+      //   오프닝/줄거리 건너뛰기 버튼의 첫 감지가 정확히 잠금 만료 시점(12~13초 후)까지
+      //   지연되어 버튼을 놓치는 문제가 확인됨 (4:00:22→4:00:34, 10:51:08→10:51:21)
+      if (isProcessing) {
+        if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
+        netflixProcessingTimer = setTimeout(() => {
+          isProcessing = false;
+          netflixProcessingTimer = null;
+        }, 2000);
+      }
+      window.netflixCreditFound = false;
+      detachVideoListeners();
+      trackedVideo = video;
+      startEnforceLoop(video);
+      if (window.location.hostname.includes('netflix')) {
+        video.addEventListener('timeupdate', timeUpdateHandler);
+      }
+      // 새 영상 시작 시 전체화면 시도
+      tryRequestFullscreen();
+
+      // 일시정지 후 재생 시 전체화면 시도 (이름 있는 함수라 영상이 바뀔 때 뗄 수 있습니다)
+      video.addEventListener('play', handleVideoPlay);
+    }
+  } else if (lastVideoSrc !== "") {
+    lastVideoSrc = "";
+    if (!sessionCheckTimeout) {
+      sessionCheckTimeout = setTimeout(() => {
+        if (!document.querySelector('video')) resetUserSession("재생창 이탈");
+        sessionCheckTimeout = null;
+      }, 30000);
+    }
+  }
+  if (!isProcessing) handleGenericButtons();
 }
 
 // 지금 추적 중인 영상에 붙인 리스너를 뗍니다. (같은 요소에 src만 바뀌어도 쌓이지 않도록)

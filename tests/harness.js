@@ -330,6 +330,8 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
     vm.runInContext(code, ctx, { filename: file });
   });
 
+  const notifyMutation = () => observers.filter(o => o.observing).forEach(o => o.callback([]));
+
   return {
     ctx,
     chrome,
@@ -339,8 +341,13 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
     observers,
     /** 스크립트 최상위 변수나 함수의 현재 값을 읽습니다. */
     get: name => vm.runInContext(name, ctx),
-    /** 감시 중인 MutationObserver 콜백을 실행합니다 (DOM 변경 한 번). */
-    mutate: () => observers.filter(o => o.observing).forEach(o => o.callback([])),
+    /** 감시 중인 MutationObserver 콜백만 실행합니다 (DOM 변경 신호 한 번, 묶음 확인은 아직). */
+    notifyMutation: () => notifyMutation(),
+    /** DOM 변경 한 번 뒤 화면 변화 묶음 시간이 지나 확인까지 끝난 상태로 만듭니다. */
+    mutate: () => {
+      notifyMutation();
+      clock.advance(vm.runInContext("typeof DOM_BATCH_MS === 'number' ? DOM_BATCH_MS : 0", ctx));
+    },
     activeObserverCount: () => observers.filter(o => o.observing).length,
   };
 }

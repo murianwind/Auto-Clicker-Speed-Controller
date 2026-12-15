@@ -336,10 +336,10 @@ const skipClickLogs = env => (env.chrome.storage.local.data.debugLogs || [])
 test("[netflix-skip] 건너뛰기 버튼이 보이는 동안 화면이 여러 번 바뀌어도 한 번만 누르고 재시도도 하나만 돈다", () => {
   const env = loadContent();
   const button = netflixSkipButton(env);
+  // 화면 확인 5번(300ms 간격, 1.5초): 처음 확인(300ms)에 1번 누르고,
+  // 재시도가 하나라면 700·1100·1500ms에 3번 더 누릅니다.
   for (let i = 0; i < 5; i++) env.mutate();
-  assertEqual(button.clickCount, 1, "화면 변화 5번에 바로 누르기");
-  env.clock.advance(400);
-  assertEqual(button.clickCount, 2, "첫 재시도 1번");
+  assertEqual(button.clickCount, 1 + 3);
 });
 
 test("[netflix-skip] 건너뛰기 버튼이 보이는 동안 화면이 여러 번 바뀌어도 클릭 로그는 한 번만 남긴다", () => {
@@ -427,6 +427,52 @@ test("[netflix-skip] 재시도 중 오프닝 버튼이 줄거리 버튼으로 �
   assertEqual(recap.clickCount, 1, "다음 화면 변화에서 줄거리 버튼을 새로 누름");
   env.clock.advance(400);
   assertEqual(recap.clickCount, 2, "줄거리 버튼으로 재시도");
+});
+
+// ── 화면 변화 처리 묶기 (#4) ─────────────────
+/** 화면 전체 글자(body.innerText)를 읽은 횟수를 셉니다. */
+function countBodyTextReads(env) {
+  const counter = { count: 0 };
+  Object.defineProperty(env.document.body, 'innerText', {
+    configurable: true,
+    get() { counter.count++; return ""; },
+  });
+  return counter;
+}
+
+test("[batch] 300ms 안에 화면이 여러 번 바뀌어도 화면 확인은 300ms 뒤 한 번만 한다", () => {
+  const env = loadContent();
+  const reads = countBodyTextReads(env);
+  for (let i = 0; i < 10; i++) env.notifyMutation();
+  assertEqual(reads.count, 0, "바뀐 즉시는 확인하지 않음");
+  env.clock.advance(300);
+  assertEqual(reads.count, 1);
+});
+
+test("[batch] 화면이 쉬지 않고 바뀌어도 300ms마다 한 번은 확인한다", () => {
+  const env = loadContent();
+  const reads = countBodyTextReads(env);
+  for (let t = 0; t < 1000; t += 100) { env.notifyMutation(); env.clock.advance(100); }
+  assertEqual(reads.count, 3, "1초 동안 300ms·600ms·900ms에 확인");
+});
+
+test("[batch] 넷플릭스 건너뛰기 버튼은 화면이 바뀐 뒤 300ms 안에 누른다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.notifyMutation();
+  env.clock.advance(299);
+  assertEqual(button.clickCount, 0);
+  env.clock.advance(1);
+  assertEqual(button.clickCount, 1);
+});
+
+test("[batch] 확인을 기다리는 중에 전체 기능을 끄면 그 확인을 하지 않는다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.notifyMutation();
+  setMasterSwitch(env, false);
+  env.clock.advance(300);
+  assertEqual(button.clickCount, 0);
 });
 
 // ── 재생 시 전체화면 시도 (#2) ─────────────────
