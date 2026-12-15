@@ -75,6 +75,24 @@ test('[manifest] 템플릿 문자열의 ${} 안 호출은 쓰는 것으로 본�
   assert(usesPermission('const s = `${chrome.storage.sync.get(k, cb)}`;', 'storage'), '${} 안 호출');
 });
 
+test('[manifest] 정규식 리터럴 속 따옴표와 중괄호는 문자열이나 템플릿 경계로 보지 않는다', () => {
+  assert(usesPermission(`const re = /["']/; chrome.storage.sync.get(k, cb);`, 'storage'), '따옴표 든 정규식');
+  assert(usesPermission('const re = /[{}]/; const s = `${re.source}${chrome.storage.local.get(k)}`;', 'storage'), '중괄호 든 정규식');
+  assert(usesPermission('const re = /a\\/[/]b/g; chrome.storage.sync.get(k, cb);', 'storage'), '이스케이프와 문자 클래스 속 /');
+});
+
+test('[manifest] 나눗셈 /는 정규식으로 보지 않는다', () => {
+  assert(usesPermission('const half = total / 2; chrome.storage.sync.get(k, cb); const q = n / 4;', 'storage'), '나눗셈');
+});
+
+test('[manifest] 중첩 템플릿의 ${} 안 호출도 쓰는 것으로 본다', () => {
+  assert(usesPermission("const s = `${a ? `x${chrome.storage.local.get(k)}` : ''}`;", 'storage'), '중첩 템플릿');
+});
+
+test('[manifest] 따옴표 문자열은 줄바꿈에서 끝나 다음 줄 코드를 삼키지 않는다', () => {
+  assert(usesPermission('const s = "닫히지 않음\nchrome.storage.sync.get(k, cb);', 'storage'), '줄바꿈');
+});
+
 test('[manifest] 실제 호출 형태는 쓰는 것으로 본다', () => {
   assert(usesPermission('chrome.storage.sync.get(keys, cb);', 'storage'), 'storage.sync.get');
   assert(usesPermission('chrome.storage.onChanged.addListener(fn);', 'storage'), 'storage.onChanged');
