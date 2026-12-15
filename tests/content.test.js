@@ -382,6 +382,18 @@ test("[netflix-skip] 재시도 8번이 끝난 뒤에도 버튼이 남아 있으�
   assertEqual(button.clickCount, 1 + 8 + 2, "새 재시도가 돎");
 });
 
+test("[netflix-skip] 오프닝 재시도 중에 줄거리 버튼이 함께 보이면 재시도는 하나만 두고 줄거리 버튼은 누르지 않는다", () => {
+  const env = loadContent();
+  const opening = netflixSkipButton(env);
+  env.mutate();
+  const recap = new MockElement('button', { text: "줄거리 건너뛰기" });
+  env.document.body.append(recap);
+  env.mutate();
+  env.clock.advance(400);
+  assertEqual(recap.clickCount, 0, "오프닝 재시도가 도는 동안 줄거리 버튼은 누르지 않음");
+  assertEqual(opening.clickCount, 2, "오프닝 재시도 하나만 돎");
+});
+
 test("[netflix-skip] 재시도 중에 전체 기능을 끄면 더 누르지 않는다", () => {
   const env = loadContent();
   const button = netflixSkipButton(env);
