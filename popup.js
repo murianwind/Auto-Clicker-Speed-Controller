@@ -196,14 +196,23 @@ document.getElementById('addSite').addEventListener('click', () => {
 });
 
 function renderSites(sites) {
-  const list = document.getElementById('siteList');
-  list.innerHTML = '';
-  sites.forEach((site, index) => {
-    const item = document.createElement('div');
-    item.className = 'list-item';
-    item.innerHTML = `<span>${site}</span><button class="btn del-btn" data-index="${index}">삭제</button>`;
-    list.appendChild(item);
-  });
+  document.getElementById('siteList').replaceChildren(...sites.map(createSiteItem));
+}
+
+// 사이트 문자열은 사용자가 입력한 값이므로 HTML로 해석하지 않고 글자로만 넣습니다.
+function createSiteItem(site, index) {
+  const label = document.createElement('span');
+  label.textContent = site;
+
+  const deleteButton = document.createElement('button');
+  deleteButton.className = 'btn del-btn';
+  deleteButton.dataset.index = String(index);
+  deleteButton.textContent = '삭제';
+
+  const item = document.createElement('div');
+  item.className = 'list-item';
+  item.append(label, deleteButton);
+  return item;
 }
 
 document.getElementById('siteList').addEventListener('click', (e) => {
