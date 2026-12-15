@@ -2,8 +2,9 @@
  * manifest.json 시나리오: 선언한 권한이 실제로 쓰이는지 확인합니다.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { test, assert, assertEqual } = require('./framework');
+const { test, assert } = require('./framework');
 const { extensionScriptFiles, usesPermission } = require('./permissions');
 
 const ROOT = path.join(__dirname, '..');
@@ -23,8 +24,22 @@ test("[manifest] 쓰지 않는 'scripting' 권한은 선언하지 않는다", ()
   assert(!manifest.permissions.includes('scripting'), JSON.stringify(manifest.permissions));
 });
 
-test('[manifest] 검사할 스크립트는 manifest와 팝업 HTML에서 찾는다', () => {
-  assertEqual(JSON.stringify(scriptFiles), JSON.stringify(['background.js', 'content.js', 'popup.js']));
+test('[manifest] 검사할 스크립트에 서비스 워커, 콘텐츠 스크립트, 팝업 스크립트가 들어간다', () => {
+  ['background.js', 'content.js', 'popup.js'].forEach(file => {
+    assert(scriptFiles.includes(file), `${file}이 빠졌습니다: ${JSON.stringify(scriptFiles)}`);
+  });
+});
+
+test('[manifest] 팝업 HTML의 script src는 따옴표 종류와 속성 순서에 관계없이 찾는다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acsc-popup-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'p.html'),
+      `<script src="a.js"></script>\n<script defer src='b.js'></script>\n<script type="module" src="c.js" async></script>`);
+    const files = extensionScriptFiles(dir, { action: { default_popup: 'p.html' } });
+    assert(JSON.stringify(files) === JSON.stringify(['a.js', 'b.js', 'c.js']), JSON.stringify(files));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('[manifest] 코드에서 쓰지 않는 권한(cookies)을 추가하면 사용 확인이 실패한다', () => {
@@ -43,6 +58,21 @@ test('[manifest] 주석에만 남은 호출은 쓰는 것으로 보지 않는다
 
 test('[manifest] 호출 없이 이름만 적힌 문자열은 쓰는 것으로 보지 않는다', () => {
   assert(!usesPermission("log('chrome.cookies.get 은 쓰지 않음');", 'cookies'), '문자열 속 이름을 호출로 봤습니다');
+});
+
+test('[manifest] 문자열 속에 괄호까지 있는 호출 형태도 쓰는 것으로 보지 않는다', () => {
+  assert(!usesPermission('const s = "chrome.cookies.get(url)";', 'cookies'), '큰따옴표 문자열');
+  assert(!usesPermission("const s = 'chrome.cookies.get(url)';", 'cookies'), '작은따옴표 문자열');
+  assert(!usesPermission('const s = `chrome.cookies.get(url)`;', 'cookies'), '템플릿 문자열');
+});
+
+test('[manifest] 문자열 안의 //는 주석으로 보지 않아 뒤따르는 호출을 찾는다', () => {
+  assert(usesPermission("const u = 'a//b'; chrome.storage.sync.get(k, cb);", 'storage'), '작은따옴표');
+  assert(usesPermission('const u = `https://x/${id}`; chrome.storage.sync.get(k, cb);', 'storage'), '템플릿');
+});
+
+test('[manifest] 템플릿 문자열의 ${} 안 호출은 쓰는 것으로 본다', () => {
+  assert(usesPermission('const s = `${chrome.storage.sync.get(k, cb)}`;', 'storage'), '${} 안 호출');
 });
 
 test('[manifest] 실제 호출 형태는 쓰는 것으로 본다', () => {

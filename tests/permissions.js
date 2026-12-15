@@ -15,22 +15,60 @@ function extensionScriptFiles(root, manifest) {
   const popup = manifest.action && manifest.action.default_popup;
   if (popup) {
     const html = fs.readFileSync(path.join(root, popup), 'utf8');
-    for (const match of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) files.push(match[1]);
+    for (const match of html.matchAll(/<script\b[^>]*\bsrc=(["'])([^"']+)\1/g)) files.push(match[2]);
   }
   return [...new Set(files)];
 }
 
-/** 블록 주석과 줄 주석을 지웁니다. "https://"처럼 콜론 뒤의 //는 주석으로 보지 않습니다. */
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+/**
+ * 주석과 문자열 내용을 지우고 코드만 남깁니다.
+ * 템플릿 문자열의 ${} 안은 코드로 남깁니다.
+ * 한계: 정규식 리터럴은 구분하지 않습니다(/[//]/처럼 // 가 든 정규식은 주석으로 잘못 봅니다).
+ */
+function codeOnly(source) {
+  let out = '';
+  let i = 0;
+  const templateDepths = []; // 템플릿 ${} 마다 그 안의 중괄호 깊이
+  const skipString = quote => {
+    for (i++; i < source.length; i++) {
+      if (source[i] === '\\') { i++; continue; }
+      if (source[i] === quote) { i++; return; }
+      if (quote === '`' && source[i] === '$' && source[i + 1] === '{') {
+        templateDepths.push(0);
+        i += 2;
+        return;
+      }
+    }
+  };
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i++;
+    } else if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? source.length : end + 2;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      out += ' ';
+      skipString(ch);
+    } else if (templateDepths.length && ch === '}' && templateDepths[templateDepths.length - 1] === 0) {
+      templateDepths.pop();
+      out += ' ';
+      skipString('`'); // ${} 를 닫는 } 다음부터 템플릿 본문을 이어서 건너뜁니다.
+    } else {
+      if (templateDepths.length && ch === '{') templateDepths[templateDepths.length - 1]++;
+      if (templateDepths.length && ch === '}') templateDepths[templateDepths.length - 1]--;
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
-/** 주석을 뺀 코드에 chrome.<권한>.<이름>( 형태의 호출이 있는지 봅니다. */
+/** 주석과 문자열을 뺀 코드에 chrome.<권한>.<이름>( 형태의 호출이 있는지 봅니다. */
 function usesPermission(source, permission) {
   const escaped = permission.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`\\bchrome\\.${escaped}\\.[\\w.]+\\s*\\(`).test(stripComments(source));
+  return new RegExp(`\\bchrome\\.${escaped}\\.[\\w.]+\\s*\\(`).test(codeOnly(source));
 }
 
 module.exports = { extensionScriptFiles, usesPermission };
