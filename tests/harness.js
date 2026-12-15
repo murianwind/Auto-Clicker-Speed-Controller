@@ -96,7 +96,38 @@ class MockElement extends MockEventTarget {
     this.childNodes = [];
     this.parent = null;
     this.clickCount = 0;
+    this.dataset = {};
+    this.rawHTML = null;
     Object.assign(this, props);
+  }
+
+  get classList() {
+    const classes = () => this.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: cls => classes().includes(cls),
+      add: cls => { if (!classes().includes(cls)) this.className = [...classes(), cls].join(' '); },
+    };
+  }
+
+  /** <select>의 add(option) 흉내 */
+  add(option) {
+    (this.options = this.options || []).push(option);
+  }
+
+  /** 실제 HTML을 해석하지 않습니다. 문자열을 넣으면 rawHTML에 남기고 자식은 비웁니다. */
+  set innerHTML(html) {
+    this.rawHTML = html === '' ? null : html;
+    this.children = [];
+    this.childNodes = [];
+  }
+
+  get innerHTML() {
+    return this.rawHTML || '';
+  }
+
+  replaceChildren(...children) {
+    this.innerHTML = '';
+    this.append(...children);
   }
 
   append(...children) {
@@ -185,7 +216,7 @@ function createStorageArea(areaName, data, listeners) {
   };
 }
 
-function createChrome({ sync, local }) {
+function createChrome({ sync, local, manifest }) {
   const changeListeners = [];
   const startupListeners = [];
   return {
@@ -194,7 +225,9 @@ function createChrome({ sync, local }) {
       local: createStorageArea('local', { ...local }, changeListeners),
       onChanged: { addListener: fn => changeListeners.push(fn) },
     },
+    tabs: { create: () => {} },
     runtime: {
+      getManifest: () => manifest,
       onStartup: {
         addListener: fn => startupListeners.push(fn),
         fire: () => startupListeners.forEach(fn => fn()),
@@ -207,17 +240,20 @@ function createChrome({ sync, local }) {
 /**
  * 주어진 스크립트 파일들을 새 vm 컨텍스트에서 순서대로 실행합니다.
  * @param {string[]} files 저장소 루트 기준 파일 이름
- * @param {{url?: string, sync?: object, local?: object}} options
+ * @param {{url?: string, sync?: object, local?: object, globals?: object}} options
+ *   globals: 스크립트에 추가로 줄 전역 값 (예: fetch, alert)
  */
-function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}, local = {} } = {}) {
+function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}, local = {}, globals = {} } = {}) {
   const clock = new FakeClock();
   const observers = [];
-  const chrome = createChrome({ sync, local });
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  const chrome = createChrome({ sync, local, manifest });
 
   const body = new MockElement('body');
   const documentElement = new MockElement('html');
   documentElement.requestFullscreen = () => Promise.resolve();
 
+  const elementsById = new Map();
   const document = new MockEventTarget();
   Object.assign(document, {
     body,
@@ -226,6 +262,12 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
     video: null,
     querySelector: sel => (sel === 'video' ? document.video : body.querySelector(sel)),
     querySelectorAll: sel => body.querySelectorAll(sel),
+    createElement: tag => new MockElement(tag),
+    // 팝업 HTML을 해석하지 않고, 처음 찾는 id마다 빈 요소를 만들어 돌려줍니다.
+    getElementById: id => {
+      if (!elementsById.has(id)) elementsById.set(id, new MockElement('div', { attrs: { id } }));
+      return elementsById.get(id);
+    },
   });
 
   const window = new MockEventTarget();
@@ -260,6 +302,7 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
     setInterval: (fn, ms) => clock.setInterval(fn, ms),
     clearTimeout: id => clock.clear(id),
     clearInterval: id => clock.clear(id),
+    ...globals,
   });
 
   files.forEach(file => {
