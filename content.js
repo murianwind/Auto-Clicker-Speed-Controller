@@ -288,9 +288,10 @@ function handleGenericButtons() {
           window.location.hostname.includes('netflix') &&
           (text.includes('오프닝') || text.includes('줄거리'));
 
-        // Netflix 오프닝/줄거리: 재시도 중이면 재시도 타이머가 맡으므로 다시 누르거나 로그를 남기지 않습니다.
+        // Netflix 오프닝/줄거리: 재시도 중이면 재시도 타이머가 맡으므로 다시 누르거나 로그를 남기지 않고,
+        // 목록 뒤의 다른 키워드 버튼은 계속 처리합니다.
         if (isNetflixSkip) {
-          if (netflixSkipRetryTimer) return;
+          if (netflixSkipRetryTimer) continue;
           addLog('자동클릭', `키워드: "${matchedKeyword}" | 내용: "${text}"`);
           startNetflixSkip(btn, matchedKeyword);
           return;

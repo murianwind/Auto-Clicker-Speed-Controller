@@ -369,6 +369,19 @@ test("[netflix-skip] 버튼이 사라지면 재시도를 멈추고, 다시 나�
   assertEqual(button.clickCount, 2, "다시 나타나면 누름");
 });
 
+test("[netflix-skip] 재시도 8번이 끝난 뒤에도 버튼이 남아 있으면 다음 화면 변화에서 다시 누르고 로그도 다시 남긴다", () => {
+  const env = loadContent();
+  const button = netflixSkipButton(env);
+  env.mutate();
+  env.clock.advance(400 * 8); // 재시도 소진
+  assertEqual(button.clickCount, 1 + 8);
+  env.mutate();
+  assertEqual(button.clickCount, 1 + 8 + 1, "다시 누름");
+  assertEqual(skipClickLogs(env).length, 2, "클릭 로그도 다시 남김");
+  env.clock.advance(400);
+  assertEqual(button.clickCount, 1 + 8 + 2, "새 재시도가 돎");
+});
+
 test("[netflix-skip] 재시도 중에 전체 기능을 끄면 더 누르지 않는다", () => {
   const env = loadContent();
   const button = netflixSkipButton(env);
@@ -376,6 +389,32 @@ test("[netflix-skip] 재시도 중에 전체 기능을 끄면 더 누르지 않�
   setMasterSwitch(env, false);
   env.clock.advance(400 * 5);
   assertEqual(button.clickCount, 1);
+});
+
+test("[netflix-skip] 재시도 중에도 목록 뒤에 있는 다른 키워드 버튼은 누른다", () => {
+  const env = loadContent({ sync: { keywords: "오프닝,줄거리,크레딧,다음화" } });
+  netflixSkipButton(env);
+  const next = new MockElement('button', { text: "다음화" });
+  env.document.body.append(next);
+  env.mutate(); // 건너뛰기를 처음 누르는 화면 변화
+  const before = next.clickCount;
+  env.mutate(); // 재시도 중인 화면 변화
+  assertEqual(next.clickCount, before + 1);
+});
+
+test("[netflix-skip] 재시도 중 오프닝 버튼이 줄거리 버튼으로 바뀌면 기존 재시도를 멈추고 다음 화면 변화에서 새로 누른다", () => {
+  const env = loadContent();
+  const opening = netflixSkipButton(env);
+  env.mutate();
+  opening.offsetParent = null; // 오프닝 버튼이 사라지고
+  const recap = new MockElement('button', { text: "줄거리 건너뛰기" });
+  env.document.body.append(recap); // 줄거리 버튼이 나타남
+  env.clock.advance(400);
+  assertEqual(recap.clickCount, 0, "기존 재시도는 오프닝 버튼만 찾으므로 멈춤");
+  env.mutate();
+  assertEqual(recap.clickCount, 1, "다음 화면 변화에서 줄거리 버튼을 새로 누름");
+  env.clock.advance(400);
+  assertEqual(recap.clickCount, 2, "줄거리 버튼으로 재시도");
 });
 
 test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 다음 영상은 다시 자막 기준 배속을 따른다", () => {
