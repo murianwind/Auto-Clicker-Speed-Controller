@@ -479,6 +479,13 @@ test("[play] 넷플릭스에서 같은 영상 요소의 src가 여러 번 바뀌
   assertEqual(video.listenerCount('timeupdate'), 1);
 });
 
+test("[play] 넷플릭스에서 다른 영상 요소로 바뀌면 이전 요소의 종료 임박 감지를 뗀다", () => {
+  const env = loadContent();
+  const first = playVideo(env, { duration: 3600, currentTime: 100 });
+  playVideo(env, { src: "blob:video-2", duration: 3600, currentTime: 100 });
+  assertEqual(first.listenerCount('timeupdate'), 0);
+});
+
 test("[play] 전체 기능을 끄면 재생 감지를 떼어 전체화면을 시도하지 않는다", () => {
   const env = loadContent();
   const video = playVideo(env);
