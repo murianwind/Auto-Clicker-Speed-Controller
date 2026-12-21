@@ -85,10 +85,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # 초안·시험판을 뺀 릴리스 중 버전이 가장 높은 것. 목록 순서(만든 순)는 버전 순이 아니므로 sort -V 로 고른다.
-          # 릴리스가 없으면 빈 값이다.
+          # 초안·시험판과 버전 형식이 아닌 태그(nightly 등)를 뺀 릴리스 중 버전이 가장 높은 것.
+          # 목록 순서(만든 순)는 버전 순이 아니므로 sort -V 로 고른다. 릴리스가 없으면 빈 값이다.
           prev_tag="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name' \
+              --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name | select(test("^[vV]?[0-9]+(\\.[0-9]+)*$"))' \
             | while read -r tag; do printf '%s\t%s\n' "${tag#[vV]}" "$tag"; done \
             | sort -t $'\t' -k1,1V | tail -n 1 | cut -f 2)"
           if [ -n "$prev_tag" ]; then

@@ -287,6 +287,12 @@ test("[release] 릴리스 목록 순서와 관계없이 가장 높은 버전을 
   assertEqual(outputs.tag, 'v3.10.0');
 });
 
+test("[release] 버전 형식이 아닌 태그(nightly)의 릴리스는 지난 릴리스로 보지 않는다", () => {
+  const { status, stderr, outputs } = previousStep('3.5.1', [{ tag_name: 'nightly' }, { tag_name: 'v3.5.0' }]);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.tag, 'v3.5.0');
+});
+
 test("[release] 초안과 시험판 릴리스는 지난 릴리스로 보지 않는다", () => {
   const { status, stderr, outputs } = previousStep('3.5.1', [
     { tag_name: 'v3.7.0', draft: true },
