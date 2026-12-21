@@ -84,29 +84,40 @@ function stepNamed(name) {
 }
 
 const FAKE_GH = `#!/usr/bin/env bash
-# 테스트용 가짜 gh: api 주소를 routes.tsv의 정규식과 맞춰 정해 둔 JSON을 돌려주고, --jq가 있으면 jq로 거릅니다.
+# 테스트용 가짜 gh: "메서드 주소"를 routes.tsv의 정규식과 맞춰 정해 둔 JSON을 돌려주고, --jq가 있으면 jq로 거릅니다.
+# 돌려줄 JSON이 {"__fail": true}이면 API 오류처럼 실패합니다. 호출마다 calls.log에 "메서드 주소 필드…"를 남기고,
+# --input 파일은 input-<순번>.json으로 복사해 둡니다.
 sub="$1"; shift
 if [ "$sub" = "release" ]; then
   if [ "$1" = "create" ]; then printf '%s\\n' "$@" > "$FAKE_GH_DIR/release-create-args"; fi
   if [ "$1" = "view" ]; then echo "https://github.com/OWNER/REPO/releases/tag/test"; fi
   exit 0
 fi
-jqexpr=""; url=""
+jqexpr=""; url=""; method="GET"; fields=""; input=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) jqexpr="$2"; shift 2 ;;
+    -X|--method) method="$2"; shift 2 ;;
+    -f|-F|--field|--raw-field) fields="$fields $2"; shift 2 ;;
+    -H|--header) shift 2 ;;
+    --input) input="$2"; shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
-echo "$url" >> "$FAKE_GH_DIR/calls.log"
+n=$(( $(wc -l < "$FAKE_GH_DIR/calls.log" 2>/dev/null || echo 0) + 1 ))
+echo "$method $url$fields" >> "$FAKE_GH_DIR/calls.log"
+if [ -n "$input" ]; then cp "$input" "$FAKE_GH_DIR/input-$n.json"; fi
 while IFS=$'\\t' read -r pattern file; do
-  if [[ "$url" =~ $pattern ]]; then
+  if [[ "$method $url" =~ $pattern ]]; then
+    if jq -e '.__fail? == true' "$FAKE_GH_DIR/$file" > /dev/null 2>&1; then
+      echo "fake gh: HTTP 422 for $method $url" >&2; exit 1
+    fi
     if [ -n "$jqexpr" ]; then jq -rc "$jqexpr" "$FAKE_GH_DIR/$file"; else cat "$FAKE_GH_DIR/$file"; fi
     exit 0
   fi
 done < "$FAKE_GH_DIR/routes.tsv"
-echo "fake gh: no route for $url" >&2
+echo "fake gh: no route for $method $url" >&2
 exit 1
 `;
 
@@ -159,7 +170,10 @@ function runStep(step, { env = {}, files = {}, routes = [] } = {}) {
     workFiles: fs.readdirSync(work),
     calls: readIf(path.join(fake, 'calls.log')).split('\n').filter(Boolean),
     releaseArgs: readIf(path.join(fake, 'release-create-args')).split('\n').filter(Boolean),
+    /** n번째(1부터) gh 호출에 --input으로 넘긴 JSON */
+    input: n => JSON.parse(fs.readFileSync(path.join(fake, `input-${n}.json`), 'utf8')),
     read: file => fs.readFileSync(file, 'utf8'),
+    readWork: name => fs.readFileSync(path.join(work, name), 'utf8'),
   };
 }
 
@@ -203,30 +217,113 @@ test("[release] 저장소 자격 증명을 checkout에 남기지 않는다", () 
   assert(/persist-credentials:\s*false/.test(workflowText()), "persist-credentials: false");
 });
 
-// ── 버전 읽기 ─────────────────────────────────
+// ── 새 버전 정하기 ────────────────────────────
 const manifestWith = version => ({ 'manifest.json': JSON.stringify({ manifest_version: 3, version }) });
+const releasesRoute = releases => [['/releases\\?', releases.map(r => ({ draft: false, prerelease: false, ...r }))]];
+/** manifest 버전, 릴리스 목록, 올릴 단위로 "새 버전 정하기" 단계를 돌립니다. */
+const versionStep = (manifestVersion, releases, bump = 'patch') => runStep(stepNamed("새 버전 정하기"), {
+  env: { ...workflowEnv(), BUMP: bump }, files: manifestWith(manifestVersion), routes: releasesRoute(releases),
+});
 
-test("[release] manifest.json 버전이 3.5.1이면 version은 3.5.1, tag는 v3.5.1이다", () => {
-  const { status, stderr, outputs } = runStep(stepNamed("버전 읽기"), { env: workflowEnv(), files: manifestWith('3.5.1') });
+[
+  ['patch', '3.5.1'],
+  ['minor', '3.6.0'],
+  ['major', '4.0.0'],
+].forEach(([bump, expected]) => {
+  test(`[release] ${bump}로 실행하면 지난 릴리스 v3.5.0(manifest 3.4.6)에서 ${expected}로 올린다`, () => {
+    const { status, stderr, outputs } = versionStep('3.4.6', [{ tag_name: 'v3.5.0' }, { tag_name: 'v3.4.6' }], bump);
+    assertEqual(status, 0, `단계 실패: ${stderr}`);
+    assertEqual(outputs.version, expected);
+    assertEqual(outputs.tag, `v${expected}`);
+    assertEqual(outputs.old_version, '3.4.6', "manifest의 지금 버전");
+    assertEqual(outputs.previous_tag, 'v3.5.0', "노트의 시작점이 될 지난 릴리스");
+  });
+});
+
+test("[release] manifest 버전이 지난 릴리스보다 높으면 manifest 버전에서 올린다", () => {
+  const { status, stderr, outputs } = versionStep('3.6.0', [{ tag_name: 'v3.5.0' }]);
   assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.version, '3.6.1');
+});
+
+test("[release] 릴리스가 하나도 없으면 manifest 버전에서 올리고 지난 태그는 비워 둔다", () => {
+  const { status, stderr, outputs } = versionStep('1.2.3', []);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.version, '1.2.4');
+  assertEqual(outputs.previous_tag, '');
+});
+
+test("[release] 3.10.0은 3.9.0보다 높은 버전으로 보고 3.10.1로 올린다", () => {
+  assertEqual(versionStep('3.9.0', [{ tag_name: 'v3.10.0' }]).outputs.version, '3.10.1');
+});
+
+test("[release] 자리가 둘뿐인 옛 태그(v3.4)는 끝자리를 0으로 보고 올린다", () => {
+  assertEqual(versionStep('3.3.9', [{ tag_name: 'v3.4' }]).outputs.version, '3.4.1');
+});
+
+test("[release] 앞에 0이 붙은 자리(08)도 10진수로 계산한다", () => {
+  assertEqual(versionStep('1.2.08', []).outputs.version, '1.2.9');
+});
+
+test("[release] 릴리스 목록 순서와 관계없이 가장 높은 버전을 지난 릴리스로 본다", () => {
+  // 예전 커밋에 낮은 버전 릴리스(v3.4.7)를 나중에 만들어 목록 맨 앞에 와도, 기준은 가장 높은 v3.10.0이다.
+  const { status, stderr, outputs } = versionStep('3.4.6', [
+    { tag_name: 'v3.4.7' }, { tag_name: 'v3.5.0' }, { tag_name: 'v3.10.0' }, { tag_name: 'v3.9.0' },
+  ]);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.previous_tag, 'v3.10.0');
+  assertEqual(outputs.version, '3.10.1');
+});
+
+test("[release] 초안, 시험판, 버전 형식이 아닌 태그(nightly)의 릴리스는 지난 릴리스로 보지 않는다", () => {
+  const { status, stderr, outputs } = versionStep('3.4.6', [
+    { tag_name: 'nightly' },
+    { tag_name: 'v3.7.0', draft: true },
+    { tag_name: 'v3.6.0', prerelease: true },
+    { tag_name: 'v3.5.0' },
+  ]);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.previous_tag, 'v3.5.0');
   assertEqual(outputs.version, '3.5.1');
-  assertEqual(outputs.tag, 'v3.5.1');
+});
+
+test("[release] 대문자 V로 시작하는 옛 태그(V3.2)도 버전으로 비교한다", () => {
+  const { outputs } = versionStep('3.1.0', [{ tag_name: 'V3.2' }]);
+  assertEqual(outputs.previous_tag, 'V3.2');
+  assertEqual(outputs.version, '3.2.1');
 });
 
 ["3.5", "3.5.1-beta", "", "v3.5.1"].forEach(version => {
   test(`[release] manifest.json 버전이 '${version}'처럼 X.Y.Z가 아니면 멈춘다`, () => {
-    const { status, outputs } = runStep(stepNamed("버전 읽기"), { env: workflowEnv(), files: manifestWith(version) });
+    const { status, outputs } = versionStep(version, []);
     assert(status !== 0, "단계가 실패해야 함");
     assertEqual(outputs.tag, undefined);
   });
 });
 
-test("[release] manifest.json 버전에 셸 명령이 들어 있어도 실행하지 않고 멈춘다", () => {
-  const { status, workFiles } = runStep(stepNamed("버전 읽기"), {
-    env: workflowEnv(), files: manifestWith('1.0.0$(touch injected)'),
+["", "build", "patch; touch injected"].forEach(bump => {
+  test(`[release] 올릴 단위가 '${bump}'처럼 patch·minor·major가 아니면 멈춘다`, () => {
+    const { status, outputs, workFiles } = versionStep('3.4.6', [], bump);
+    assert(status !== 0, "단계가 실패해야 함");
+    assertEqual(outputs.tag, undefined);
+    assert(!workFiles.includes('injected'), "올릴 단위 속 명령이 실행됨");
   });
+});
+
+test("[release] manifest.json 버전에 셸 명령이 들어 있어도 실행하지 않고 멈춘다", () => {
+  const { status, workFiles } = versionStep('1.0.0$(touch injected)', []);
   assert(status !== 0, "단계가 실패해야 함");
   assert(!workFiles.includes('injected'), "버전 속 명령이 실행됨");
+});
+
+test("[release] 실행할 때 올릴 단위를 patch·minor·major 중에서 고르고 기본은 patch다", () => {
+  const on = topLevelBlock('on');
+  const bump = on.match(/^ {4}bump:\n((?: {6}.+\n?)+)/m);
+  assert(bump, "workflow_dispatch 입력 bump");
+  assert(/type:\s*choice/.test(bump[1]), "type: choice");
+  assert(/default:\s*patch/.test(bump[1]), "default: patch");
+  const options = bump[1].split('\n').filter(l => /^ {8}- /.test(l)).map(l => l.trim().slice(2));
+  assertEqual(options.join(','), 'patch,minor,major');
 });
 
 // ── 같은 태그 확인 ────────────────────────────
@@ -249,63 +346,6 @@ test("[release] 이름이 같은 말로 시작하는 다른 태그(v3.5.10)만 �
     env: { TAG: 'v3.5.1' }, routes: tagRoute(['refs/tags/v3.5.10']),
   });
   assertEqual(status, 0, `단계 실패: ${stderr}`);
-});
-
-// ── 지난 릴리스보다 높은 버전 ─────────────────
-const releasesRoute = releases => [['/releases\\?', releases.map(r => ({ draft: false, prerelease: false, ...r }))]];
-const previousStep = (version, releases) =>
-  runStep(stepNamed("지난 릴리스보다 버전이 높은지 확인"), { env: { VERSION: version }, routes: releasesRoute(releases) });
-
-test("[release] 릴리스가 하나도 없으면 통과하고 지난 태그는 비워 둔다", () => {
-  const { status, stderr, outputs } = previousStep('1.0.0', []);
-  assertEqual(status, 0, `단계 실패: ${stderr}`);
-  assertEqual(outputs.tag, '');
-});
-
-test("[release] 지난 릴리스(v3.5.0)보다 높은 3.5.1이면 통과하고 지난 태그를 내보낸다", () => {
-  const { status, stderr, outputs } = previousStep('3.5.1', [{ tag_name: 'v3.5.0' }, { tag_name: 'v3.4.6' }]);
-  assertEqual(status, 0, `단계 실패: ${stderr}`);
-  assertEqual(outputs.tag, 'v3.5.0');
-});
-
-test("[release] 3.10.0은 3.9.0보다 높은 버전으로 본다", () => {
-  assertEqual(previousStep('3.10.0', [{ tag_name: 'v3.9.0' }]).status, 0);
-});
-
-[["3.4.6", "낮으면"], ["3.5.0", "같으면"]].forEach(([version, how]) => {
-  test(`[release] manifest.json 버전(${version})이 지난 릴리스(v3.5.0)보다 ${how} 멈춘다`, () => {
-    assert(previousStep(version, [{ tag_name: 'v3.5.0' }]).status !== 0, "단계가 실패해야 함");
-  });
-});
-
-test("[release] 릴리스 목록 순서와 관계없이 가장 높은 버전을 지난 릴리스로 본다", () => {
-  // 예전 커밋에 낮은 버전 릴리스(v3.4.7)를 나중에 만들어 목록 맨 앞에 와도, 기준은 가장 높은 v3.10.0이다.
-  const releases = [{ tag_name: 'v3.4.7' }, { tag_name: 'v3.5.0' }, { tag_name: 'v3.10.0' }, { tag_name: 'v3.9.0' }];
-  assert(previousStep('3.4.8', releases).status !== 0, "3.4.8은 v3.10.0보다 낮아 실패해야 함");
-  const { status, stderr, outputs } = previousStep('3.10.1', releases);
-  assertEqual(status, 0, `단계 실패: ${stderr}`);
-  assertEqual(outputs.tag, 'v3.10.0');
-});
-
-test("[release] 버전 형식이 아닌 태그(nightly)의 릴리스는 지난 릴리스로 보지 않는다", () => {
-  const { status, stderr, outputs } = previousStep('3.5.1', [{ tag_name: 'nightly' }, { tag_name: 'v3.5.0' }]);
-  assertEqual(status, 0, `단계 실패: ${stderr}`);
-  assertEqual(outputs.tag, 'v3.5.0');
-});
-
-test("[release] 초안과 시험판 릴리스는 지난 릴리스로 보지 않는다", () => {
-  const { status, stderr, outputs } = previousStep('3.5.1', [
-    { tag_name: 'v3.7.0', draft: true },
-    { tag_name: 'v3.6.0', prerelease: true },
-    { tag_name: 'v3.5.0' },
-  ]);
-  assertEqual(status, 0, `단계 실패: ${stderr}`);
-  assertEqual(outputs.tag, 'v3.5.0');
-});
-
-test("[release] 대문자 V로 시작하는 옛 태그(V3.2)도 버전으로 비교한다", () => {
-  assertEqual(previousStep('3.3.0', [{ tag_name: 'V3.2' }]).status, 0, "3.3.0 > V3.2");
-  assert(previousStep('3.1.0', [{ tag_name: 'V3.2' }]).status !== 0, "3.1.0 < V3.2");
 });
 
 // ── 검사 통과 확인 ────────────────────────────
@@ -375,6 +415,85 @@ test("[release] zip 목록에는 manifest.json과 popup.html이 쓰는 파일이
   assertEqual(missing.join(', '), '', `zip에 빠진 파일: ${missing.join(', ')}`);
 });
 
+// ── manifest.json 버전 수정 ───────────────────
+const MANIFEST_TEXT = [
+  '{',
+  '  "manifest_version": 3,',
+  '  "name": "Auto Clicker & Speed Controller",',
+  '  "version": "3.4.6",',
+  '  "permissions": ["storage", "downloads"],',
+  '  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"] }]',
+  '}',
+  '',
+].join('\n');
+const bumpManifestStep = (text, oldVersion = '3.4.6', version = '3.5.1') => runStep(stepNamed("manifest.json 버전 수정"), {
+  env: { ...workflowEnv(), OLD_VERSION: oldVersion, VERSION: version }, files: { 'manifest.json': text },
+});
+
+test("[release] manifest.json에서 version 값만 새 버전으로 바꾸고 나머지 글자는 그대로 둔다", () => {
+  const result = bumpManifestStep(MANIFEST_TEXT);
+  assertEqual(result.status, 0, `단계 실패: ${result.stderr}`);
+  assertEqual(result.readWork('manifest.json'), MANIFEST_TEXT.replace('"version": "3.4.6"', '"version": "3.5.1"'));
+});
+
+test("[release] 줄 끝이 CRLF인 manifest.json도 줄 끝을 그대로 두고 version만 바꾼다", () => {
+  const crlf = MANIFEST_TEXT.replace(/\n/g, '\r\n');
+  const result = bumpManifestStep(crlf);
+  assertEqual(result.status, 0, `단계 실패: ${result.stderr}`);
+  assertEqual(result.readWork('manifest.json'), crlf.replace('"version": "3.4.6"', '"version": "3.5.1"'));
+});
+
+test("[release] manifest.json의 version이 예상한 값이 아니라 바꾸지 못하면 멈춘다", () => {
+  assert(bumpManifestStep(MANIFEST_TEXT, '3.4.5').status !== 0, "단계가 실패해야 함");
+});
+
+test("[release] 점(.)을 아무 글자로 보지 않는다 (3x4x6은 3.4.6이 아님)", () => {
+  const text = MANIFEST_TEXT.replace('"version": "3.4.6"', '"version": "3x4x6"');
+  assert(bumpManifestStep(text).status !== 0, "단계가 실패해야 함");
+});
+
+// ── main에 버전 커밋 ──────────────────────────
+const NEW_COMMIT = 'c'.repeat(40);
+const commitRoutes = (refResult = { object: { sha: NEW_COMMIT } }) => [
+  [`^GET .*/git/commits/${SHA}$`, { sha: SHA, tree: { sha: 'tree-base' } }],
+  ['^POST .*/git/trees$', { sha: 'tree-new' }],
+  ['^POST .*/git/commits$', { sha: NEW_COMMIT }],
+  ['^PATCH .*/git/refs/heads/main$', refResult],
+];
+const commitStep = routes => runStep(stepNamed("main에 버전 커밋"), {
+  env: { ...workflowEnv(), SHA, VERSION: '3.5.1' }, files: { 'manifest.json': MANIFEST_TEXT }, routes,
+});
+
+test("[release] 실행한 커밋 위에 manifest.json만 바꾼 커밋을 만들어 main을 빨리 감기로 옮긴다", () => {
+  const result = commitStep(commitRoutes());
+  assertEqual(result.status, 0, `단계 실패: ${result.stderr}`);
+  assertEqual(result.outputs.sha, NEW_COMMIT);
+  const tree = result.input(2);
+  assertEqual(tree.base_tree, 'tree-base');
+  assertEqual(JSON.stringify(tree.tree), JSON.stringify([{ path: 'manifest.json', mode: '100644', type: 'blob', content: MANIFEST_TEXT }]));
+  const commit = result.input(3);
+  assertEqual(commit.tree, 'tree-new');
+  assertEqual(JSON.stringify(commit.parents), JSON.stringify([SHA]));
+  assertEqual(commit.message, 'chore: 버전 3.5.1');
+  assertEqual(result.calls[3], `PATCH repos/OWNER/REPO/git/refs/heads/main sha=${NEW_COMMIT} force=false`);
+});
+
+test("[release] 실행 중에 main이 바뀌어 빨리 감기가 안 되면 덮어쓰지 않고 멈춘다", () => {
+  const result = commitStep(commitRoutes({ __fail: true }));
+  assert(result.status !== 0, "단계가 실패해야 함");
+  assertEqual(result.outputs.sha, undefined);
+  assert(!result.calls.some(c => /force=true/.test(c)), "강제로 덮어쓰면 안 됨");
+});
+
+test("[release] 단계 순서: 버전 정하기 → 검사 확인 → manifest 수정 → zip → 노트 → main에 커밋 → 릴리스", () => {
+  const names = readSteps().map(s => s.name);
+  const order = ["새 버전 정하기", "같은 태그가 없는지 확인", "이 커밋의 검사가 모두 통과했는지 확인",
+    "manifest.json 버전 수정", "확장 프로그램 zip 만들기", "릴리스 노트 준비", "main에 버전 커밋", "릴리스 만들기"];
+  const positions = order.map(n => names.indexOf(n));
+  assert(!positions.includes(-1), `없는 단계: ${order.filter((n, i) => positions[i] === -1).join(', ')}`);
+  assertEqual(positions.join(','), [...positions].sort((x, y) => x - y).join(','), `지금 순서: ${names.join(' → ')}`);
+});
+
 // ── 릴리스 노트 준비 ──────────────────────────
 const notesStep = (env, routes = []) => runStep(stepNamed("릴리스 노트 준비"), { env: { SHA, ...env }, routes });
 
@@ -433,15 +552,15 @@ test("[release] 커밋 조회가 실패하면 노트를 만들지 않고 멈춘�
 
 // ── 릴리스 만들기 ─────────────────────────────
 const releaseStep = titleSuffix => runStep(stepNamed("릴리스 만들기"), {
-  env: { TAG: 'v3.5.1', SHA, TITLE_SUFFIX: titleSuffix, ZIP: '/tmp/auto-clicker-v3.5.1.zip', NOTES_FILE: '/tmp/notes.md' },
+  env: { TAG: 'v3.5.1', TARGET: NEW_COMMIT, TITLE_SUFFIX: titleSuffix, ZIP: '/tmp/auto-clicker-v3.5.1.zip', NOTES_FILE: '/tmp/notes.md' },
 });
 
-test("[release] 이 커밋에 태그를 달고 zip과 노트 파일로 릴리스를 만든다", () => {
+test("[release] 버전 커밋에 태그를 달고 zip과 노트 파일로 릴리스를 만든다", () => {
   const { status, stderr, releaseArgs } = releaseStep('');
   assertEqual(status, 0, `단계 실패: ${stderr}`);
   assertEqual(releaseArgs.join(' | '), [
     'create', 'v3.5.1', '/tmp/auto-clicker-v3.5.1.zip', '--repo', 'OWNER/REPO',
-    '--target', SHA, '--title', 'v3.5.1', '--notes-file', '/tmp/notes.md',
+    '--target', NEW_COMMIT, '--title', 'v3.5.1', '--notes-file', '/tmp/notes.md',
   ].join(' | '));
 });
 
