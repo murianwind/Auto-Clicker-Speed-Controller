@@ -501,29 +501,31 @@ test("[release] 릴리스 뒤 main을 버전 커밋으로 빨리 감기로만 �
   assertEqual(calls.join('\n'), `PATCH repos/OWNER/REPO/git/refs/heads/main sha=${NEW_COMMIT} force=false`);
 });
 
-test("[release] 빨리 감기가 안 되면 덮어쓰지 않고 멈추며, 릴리스는 만들어졌다고 알린다", () => {
+test("[release] main을 옮기지 못하면 덮어쓰지 않고 멈추며, 원인을 단정하지 않고 릴리스는 만들어졌다고 알린다", () => {
   const { status, stdout, calls } = moveMainStep({ __fail: true });
   assert(status !== 0, "단계가 실패해야 함");
   assert(!calls.some(c => /force=true/.test(c)), "강제로 덮어쓰면 안 됨");
   assert(/v3\.5\.1/.test(stdout) && /manifest\.json/.test(stdout), `안내 문구: ${stdout}`);
+  assert(!/main 이 바뀌어/.test(stdout), `원인을 main 변경으로 단정함: ${stdout}`);
 });
 
 // ── 지난 릴리스 이후 새 커밋 ──────────────────
-const newCommitsStep = (prevTag, tagCommit) => runStep(stepNamed("지난 릴리스 이후 새 커밋이 있는지 확인"), {
-  env: { SHA, PREV_TAG: prevTag }, routes: [['^GET .*/commits/v3\\.5\\.0$', { sha: tagCommit }]],
+const newCommitsStep = (prevTag, aheadBy) => runStep(stepNamed("지난 릴리스 이후 새 커밋이 있는지 확인"), {
+  env: { SHA, PREV_TAG: prevTag }, routes: [[`^GET .*/compare/v3\\.5\\.0\\.\\.\\.${SHA}$`, { ahead_by: aheadBy }]],
 });
 
-test("[release] 실행한 커밋이 지난 릴리스의 커밋이면(새 변경 없음) 멈춘다", () => {
-  assert(newCommitsStep('v3.5.0', SHA).status !== 0, "단계가 실패해야 함");
+test("[release] 실행한 커밋이 지난 릴리스 커밋이거나 그 조상이면(main 옮기기만 실패한 뒤 포함) 앞선 커밋이 없으니 멈춘다", () => {
+  // compare(태그...SHA)의 ahead_by는 SHA에만 있는 커밋 수다. SHA가 태그 커밋과 같거나 그 조상이면 0이다.
+  assert(newCommitsStep('v3.5.0', 0).status !== 0, "단계가 실패해야 함");
 });
 
-test("[release] 지난 릴리스 이후 커밋이 있으면 통과한다", () => {
-  const { status, stderr } = newCommitsStep('v3.5.0', 'e'.repeat(40));
+test("[release] 지난 릴리스보다 앞선 커밋이 있으면 통과한다", () => {
+  const { status, stderr } = newCommitsStep('v3.5.0', 3);
   assertEqual(status, 0, `단계 실패: ${stderr}`);
 });
 
 test("[release] 지난 릴리스가 없으면 조회하지 않고 통과한다", () => {
-  const { status, stderr, calls } = newCommitsStep('', SHA);
+  const { status, stderr, calls } = newCommitsStep('', 0);
   assertEqual(status, 0, `단계 실패: ${stderr}`);
   assertEqual(calls.length, 0);
 });
