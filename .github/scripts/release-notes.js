@@ -12,15 +12,17 @@
  *   commits.json: [{ "subject": "fix: ... (#12)", "files": ["content.js"] }, ...]
  */
 const INTERNAL_TYPES = new Set(['ci', 'test', 'tests', 'docs', 'chore', 'build', 'refactor', 'style']);
+// 접두어를 떼는 커밋 종류. 이 밖의 "Plex: ..." 같은 접두어는 제목의 일부로 남깁니다.
+const KNOWN_TYPES = new Set(['feat', 'fix', 'perf', 'revert', ...INTERNAL_TYPES]);
 const SECURITY_WORDS = /보안|취약|주입|삽입|security|vulnerab|xss|csrf|injection/i;
 const SECURITY_NOTE = '보안 관련 개선이 포함돼 있어 업데이트를 권장합니다.';
 const NO_USER_CHANGES = '사용자에게 보이는 변경은 없습니다.';
 
-/** "fix(scope)!: 설명" 형식이면 종류·범위·설명을, 아니면 종류 없이 제목 전체를 설명으로 돌려줍니다. */
+/** "fix(scope)!: 설명"처럼 알려진 종류로 시작하면 종류·범위·설명을, 아니면 종류 없이 제목 전체를 설명으로 돌려줍니다. */
 function parseSubject(subject) {
   const text = String(subject || '').trim();
   const m = text.match(/^([a-z]+)(?:\(([^)]*)\))?!?:\s*(.+)$/i);
-  if (!m) return { type: null, scope: null, description: text };
+  if (!m || !KNOWN_TYPES.has(m[1].toLowerCase())) return { type: null, scope: null, description: text };
   return { type: m[1].toLowerCase(), scope: (m[2] || '').toLowerCase() || null, description: m[3].trim() };
 }
 

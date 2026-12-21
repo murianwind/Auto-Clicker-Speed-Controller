@@ -69,3 +69,7 @@ test("[notes] 사용자에게 보이는 변경이 없으면 그렇다고 쓴다"
   assertEqual(notes.buildNotes([commit('ci: 정리'), commit('test: 보강')]), `${notes.NO_USER_CHANGES}\n`);
   assertEqual(notes.buildNotes([]), `${notes.NO_USER_CHANGES}\n`);
 });
+
+test("[notes] 'Plex:'처럼 커밋 종류가 아닌 접두어는 떼지 않고 제목 그대로 넣는다", () => {
+  assertEqual(notes.buildNotes([commit('Plex: 배속 수정 (#21)')]), '## 수정·개선\n- Plex: 배속 수정 (#21)\n');
+});

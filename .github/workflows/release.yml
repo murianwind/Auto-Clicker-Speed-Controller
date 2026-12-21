@@ -5,9 +5,12 @@ name: Release
 #   새 릴리스를 만들려면 먼저 manifest.json 버전을 올리는 PR 을 머지한다. (지난 릴리스보다 높아야 한다)
 # - 같은 태그가 이미 있거나, 이 커밋에서 필수 검사(Test 워크플로의 test)가 통과하지 않았거나
 #   다른 검사 중 통과하지 않은 것이 있으면 만들지 않는다.
-# - 릴리스 노트를 비우면 지난 릴리스 이후 커밋으로 자동 작성한다(.github/scripts/release-notes.js).
+# - 릴리스 노트를 비우면 지난 릴리스(버전이 가장 높은 릴리스) 이후 커밋으로 자동 작성한다(.github/scripts/release-notes.js).
 #   내부 변경(ci·test·docs·chore·build·refactor·style)은 넣지 않고, 보안 수정은 세부 없이 한 줄로만 알린다.
 #   보안 수정은 커밋 제목에 fix(security): 를 쓰거나 "보안"을 넣는다. 애매하면 노트를 직접 쓴다.
+# - Actions 화면의 입력칸은 한 줄이라 여러 줄 노트를 넣을 수 없다. 여러 줄은 파일로 넘긴다:
+#     gh workflow run release.yml --ref main -f title="제목" -F notes=@notes.md
+#   또는 노트를 비워 자동 작성한 뒤 GitHub 릴리스 화면에서 고친다.
 # - zip 이름은 auto-clicker-v<버전>.zip 이다. 팝업의 업데이트 확인이 최신 릴리스의 .zip 을 내려받는다.
 on:
   workflow_dispatch:
@@ -17,7 +20,7 @@ on:
         required: false
         type: string
       notes:
-        description: "릴리스 노트(마크다운). 비우면 지난 릴리스 이후 커밋으로 자동 작성"
+        description: "릴리스 노트(마크다운, 이 칸은 한 줄만). 여러 줄은 gh workflow run release.yml -F notes=@notes.md 로. 비우면 지난 릴리스 이후 커밋으로 자동 작성"
         required: false
         type: string
 
@@ -82,9 +85,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # 초안·시험판을 뺀 가장 최근 릴리스. 릴리스가 없으면 빈 값이다.
-          prev_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '[.[] | select((.draft | not) and (.prerelease | not))] | first | .tag_name // empty')"
+          # 초안·시험판을 뺀 릴리스 중 버전이 가장 높은 것. 목록 순서(만든 순)는 버전 순이 아니므로 sort -V 로 고른다.
+          # 릴리스가 없으면 빈 값이다.
+          prev_tag="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name' \
+            | while read -r tag; do printf '%s\t%s\n' "${tag#[vV]}" "$tag"; done \
+            | sort -t $'\t' -k1,1V | tail -n 1 | cut -f 2)"
           if [ -n "$prev_tag" ]; then
             prev="${prev_tag#[vV]}"
             highest="$(printf '%s\n%s\n' "$prev" "$VERSION" | sort -V | tail -n 1)"

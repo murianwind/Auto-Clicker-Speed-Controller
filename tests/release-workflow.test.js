@@ -278,6 +278,15 @@ test("[release] 3.10.0은 3.9.0보다 높은 버전으로 본다", () => {
   });
 });
 
+test("[release] 릴리스 목록 순서와 관계없이 가장 높은 버전을 지난 릴리스로 본다", () => {
+  // 예전 커밋에 낮은 버전 릴리스(v3.4.7)를 나중에 만들어 목록 맨 앞에 와도, 기준은 가장 높은 v3.10.0이다.
+  const releases = [{ tag_name: 'v3.4.7' }, { tag_name: 'v3.5.0' }, { tag_name: 'v3.10.0' }, { tag_name: 'v3.9.0' }];
+  assert(previousStep('3.4.8', releases).status !== 0, "3.4.8은 v3.10.0보다 낮아 실패해야 함");
+  const { status, stderr, outputs } = previousStep('3.10.1', releases);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(outputs.tag, 'v3.10.0');
+});
+
 test("[release] 초안과 시험판 릴리스는 지난 릴리스로 보지 않는다", () => {
   const { status, stderr, outputs } = previousStep('3.5.1', [
     { tag_name: 'v3.7.0', draft: true },
