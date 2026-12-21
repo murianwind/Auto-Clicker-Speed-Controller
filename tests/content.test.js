@@ -581,3 +581,72 @@ test("[wiring] 플렉스에서 배속을 바꾼 뒤 페이지를 이동하면 �
   env.clock.advance(1500);
   assertEqual(next.playbackRate, 1.25);
 });
+
+// ── 넷플릭스 다음화 버튼 탐색 정리 (#15) ─────────
+/** 종료 직전 영상에서 pause/play 콤보를 시작합니다. (다음화 버튼 탐색 타이머가 걸린 상태) */
+function startNextEpisodeSearch(env) {
+  const video = playVideo(env, { duration: 3600, currentTime: 3595 });
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  return video;
+}
+
+/** OSD의 다음화 버튼(SVG 경로를 품은 button)을 화면에 넣고, 눌린(click 이벤트) 횟수를 셉니다. */
+function showNextEpisodeButton(env) {
+  const button = new MockElement('button');
+  button.append(new MockElement('path', { attrs: { d: env.get('NETFLIX_NEXT_PATH') } }));
+  env.document.body.append(button);
+  const clicks = { count: 0 };
+  button.addEventListener('click', () => clicks.count++);
+  return clicks;
+}
+
+test("[netflix-next] 다음화 버튼 탐색 중에 버튼이 나타나면 한 번 누른다 (대조군)", () => {
+  const env = loadContent();
+  startNextEpisodeSearch(env);
+  env.clock.advance(50);
+  const clicks = showNextEpisodeButton(env);
+  env.clock.advance(1000);
+  assertEqual(clicks.count, 1);
+});
+
+[
+  ["재생 재개(50ms) 전에", 10],
+  ["버튼 탐색 interval이 도는 중에", 450],
+].forEach(([when, elapsed]) => {
+  test(`[netflix-next] ${when} 전체 기능을 끄면 다음화 버튼이 나타나도 누르지 않는다`, () => {
+    const env = loadContent();
+    startNextEpisodeSearch(env);
+    env.clock.advance(elapsed);
+    setMasterSwitch(env, false);
+    const clicks = showNextEpisodeButton(env);
+    env.clock.advance(11000);
+    assertEqual(clicks.count, 0);
+  });
+
+  test(`[netflix-next] ${when} 페이지를 이동하면 다음화 버튼이 나타나도 누르지 않는다`, () => {
+    const env = loadContent();
+    startNextEpisodeSearch(env);
+    env.clock.advance(elapsed);
+    env.window.dispatchEvent({ type: 'popstate' });
+    const clicks = showNextEpisodeButton(env);
+    env.clock.advance(11000);
+    assertEqual(clicks.count, 0);
+  });
+});
+
+test("[netflix-next] 전체 기능을 끄면 다음화 버튼 탐색 타이머가 하나도 남지 않는다", () => {
+  const env = loadContent();
+  startNextEpisodeSearch(env);
+  env.clock.advance(450);
+  setMasterSwitch(env, false);
+  assertEqual(env.clock.timers.size, 0, `남은 타이머 ${env.clock.timers.size}개`);
+});
+
+test("[netflix-next] 다음화 버튼을 끝내 못 찾으면 실패 로그를 남기고 다음화 처리 잠금을 푼다", () => {
+  const env = loadContent();
+  startNextEpisodeSearch(env);
+  env.clock.advance(50 + 200 * 50);
+  assertEqual(env.get('isProcessing'), false);
+  const logs = env.chrome.storage.local.data.debugLogs || [];
+  assert(logs.some(line => line.includes('다음화 버튼을 찾을 수 없음')), "실패 로그");
+});

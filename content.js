@@ -12,6 +12,8 @@ let trackedVideo = null;
 let domObserver = null;
 let netflixSkipRetryTimer = null;
 let domBatchTimer = null;
+let netflixNextResumeTimer = null;   // pause 뒤 재생 재개(50ms) 타이머
+let netflixNextSearchTimer = null;   // 다음화 버튼 탐색(200ms 간격) 타이머
 
 const NETFLIX_SKIP_RETRY_MS = 400;
 const NETFLIX_SKIP_MAX_RETRIES = 8;
@@ -223,22 +225,25 @@ function triggerNativePausePlay(video) {
     video.pause();
 
     // 2. 50ms 후 재생 재개 → 넷플릭스 UI가 OSD를 렌더링
-    setTimeout(() => {
+    //    타이머 핸들은 모듈 변수에 두어, 끄거나 페이지를 옮기면 resetUserSession이 취소합니다.
+    stopNetflixNextSearch();
+    netflixNextResumeTimer = setTimeout(() => {
+      netflixNextResumeTimer = null;
       video.play().catch(e => {});
 
       // 3. OSD 렌더링 대기 후 다음화 버튼 탐색 (SVG 경로 기준)
       let attempts = 0;
-      const interval = setInterval(() => {
+      netflixNextSearchTimer = setInterval(() => {
         attempts++;
         const p = document.querySelector(`path[d="${NETFLIX_NEXT_PATH}"]`);
         const btn = p?.closest('button') || p?.closest('[role="button"]');
 
         if (btn) {
-          clearInterval(interval);
+          stopNetflixNextSearch();
           addLog('자동클릭', `다음화 버튼 클릭 (OSD 활성화 후 ${attempts}회 탐색)`);
           physicalClick(btn);
         } else if (attempts >= 50) {
-          clearInterval(interval);
+          stopNetflixNextSearch();
           addLog('오류', 'OSD 활성화 후 다음화 버튼을 찾을 수 없음');
           isProcessing = false;
           if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
@@ -250,6 +255,11 @@ function triggerNativePausePlay(video) {
     addLog('오류', `넷플릭스 pause/play 오류: ${e.message}`);
     isProcessing = false;
   }
+}
+
+function stopNetflixNextSearch() {
+  if (netflixNextResumeTimer) { clearTimeout(netflixNextResumeTimer); netflixNextResumeTimer = null; }
+  if (netflixNextSearchTimer) { clearInterval(netflixNextSearchTimer); netflixNextSearchTimer = null; }
 }
 
 // ── Netflix 다음화: timeupdate 기반 (잔여 10초) ───────────────
@@ -398,6 +408,7 @@ function resetUserSession(reason) {
   if (enforceInterval) clearInterval(enforceInterval);
   if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
   stopNetflixSkipRetry();
+  stopNetflixNextSearch();
   isProcessing = false;
 }
 
