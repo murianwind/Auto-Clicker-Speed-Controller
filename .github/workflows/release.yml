@@ -3,11 +3,11 @@ name: Release
 # 수동 실행(workflow_dispatch) 전용. 실행하면 manifest.json 버전을 올려 main 에 커밋하고, 확장 프로그램 zip 을 붙여 릴리스한다.
 # - 새 버전: 지난 릴리스(버전이 가장 높은 릴리스)와 manifest.json 버전 중 높은 쪽에서, 고른 단위(patch·minor·major)만큼 올린다.
 #   예) 지난 릴리스 v3.5.0, manifest 3.4.6 → patch 3.5.1, minor 3.6.0, major 4.0.0. 태그는 v<새 버전>.
-# - 같은 태그가 이미 있거나, 실행한 커밋에서 필수 검사(Test 워크플로의 test)가 통과하지 않았거나
-#   다른 검사 중 통과하지 않은 것이 있으면 아무것도 바꾸지 않고 멈춘다.
+# - 지난 릴리스 이후 새 커밋이 없거나, 같은 태그가 이미 있거나, 실행한 커밋에서 필수 검사(Test 워크플로의 test)가
+#   통과하지 않았거나 다른 검사 중 통과하지 않은 것이 있으면 아무것도 바꾸지 않고 멈춘다.
 #   (워크플로가 만든 버전 커밋에는 CI 가 따로 돌지 않으므로, 검사는 버전을 올리기 전 커밋으로 확인한다)
-# - 버전 커밋은 실행한 커밋 위에 만들고 main 을 빨리 감기로만 옮긴다. 실행 중에 main 이 바뀌었으면 덮어쓰지 않고 멈춘다.
-#   다른 확인(태그, 검사, zip, 노트)을 모두 마친 뒤 커밋하므로, 그 뒤에는 릴리스 만들기만 남는다.
+# - 버전 커밋은 실행한 커밋 위에 만들고, 릴리스(태그)를 그 커밋에 만든 뒤 마지막에 main 을 빨리 감기로만 옮긴다.
+#   릴리스가 실패하면 main 은 그대로라 다시 실행하면 된다. 실행 중에 main 이 바뀌었으면 릴리스 전에 멈춘다.
 # - 릴리스 노트를 비우면 지난 릴리스 이후 커밋으로 자동 작성한다(.github/scripts/release-notes.js).
 #   내부 변경(ci·test·docs·chore·build·refactor·style)은 넣지 않고, 보안 수정은 세부 없이 한 줄로만 알린다.
 #   보안 수정은 커밋 제목에 fix(security): 를 쓰거나 "보안"을 넣는다. 애매하면 노트를 직접 쓴다.
@@ -106,6 +106,21 @@ jobs:
             echo "previous_tag=$prev_tag"
           } >> "$GITHUB_OUTPUT"
 
+      - name: 지난 릴리스 이후 새 커밋이 있는지 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          PREV_TAG: ${{ steps.version.outputs.previous_tag }}
+        run: |
+          if [ -z "$PREV_TAG" ]; then
+            exit 0
+          fi
+          tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$PREV_TAG" --jq '.sha')"
+          if [ "$tag_commit" = "$SHA" ]; then
+            echo "::error::지난 릴리스($PREV_TAG) 이후 main 에 새 커밋이 없습니다. 변경을 머지한 뒤 실행하세요."
+            exit 1
+          fi
+
       - name: 같은 태그가 없는지 확인
         env:
           GH_TOKEN: ${{ github.token }}
@@ -198,7 +213,7 @@ jobs:
           fi
           echo "path=$notes_file" >> "$GITHUB_OUTPUT"
 
-      - name: main에 버전 커밋
+      - name: 버전 커밋 만들기
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -206,6 +221,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           # 실행한 커밋(SHA)의 트리에서 manifest.json 만 바꾼 커밋을 API 로 만든다(checkout 에 자격 증명을 남기지 않기 위해).
+          # 아직 어느 브랜치에도 올리지 않는다. main 은 릴리스를 만든 뒤 마지막 단계에서 옮긴다.
           base_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$SHA" --jq '.tree.sha')"
           jq -n --arg base "$base_tree" --arg path "$MANIFEST" --rawfile content "$MANIFEST" \
             '{base_tree: $base, tree: [{path: $path, mode: "100644", type: "blob", content: $content}]}' > "$RUNNER_TEMP/tree.json"
@@ -213,9 +229,19 @@ jobs:
           jq -n --arg tree "$tree" --arg parent "$SHA" --arg message "chore: 버전 $VERSION" \
             '{message: $message, tree: $tree, parents: [$parent]}' > "$RUNNER_TEMP/commit.json"
           commit="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" --input "$RUNNER_TEMP/commit.json" --jq '.sha')"
-          # force=false: 실행 중에 main 이 SHA 에서 바뀌었으면 빨리 감기가 안 되어 실패하고, 덮어쓰지 않는다.
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$commit" -F force=false > /dev/null
           echo "sha=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: main이 실행한 커밋 그대로인지 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          # 실행 중에 main 이 바뀌었거나(이미 끝난 실행을 Re-run 한 경우 포함) 하면, 릴리스를 만들기 전에 멈춘다.
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$main_sha" != "$SHA" ]; then
+            echo "::error::실행한 뒤 main 이 바뀌었습니다($SHA → $main_sha). 아무것도 바꾸지 않았으니 새로 실행하세요."
+            exit 1
+          fi
 
       - name: 릴리스 만들기
         env:
@@ -232,3 +258,16 @@ jobs:
           fi
           gh release create "$TAG" "$ZIP" --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "$title" --notes-file "$NOTES_FILE"
           echo "릴리스 $TAG 를 만들었습니다: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: main을 버전 커밋으로 옮기기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.commit.outputs.sha }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          # force=false: 그 사이 main 이 바뀌었으면 빨리 감기가 안 되어 실패하고, 덮어쓰지 않는다.
+          if ! gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$TARGET" -F force=false > /dev/null; then
+            echo "릴리스 $TAG 는 만들어졌지만, 그 사이 main 이 바뀌어 manifest.json 버전 커밋을 main 에 올리지 못했습니다."
+            echo "::error::manifest.json 버전을 ${TAG#v} 로 올리는 PR 을 머지하세요."
+            exit 1
+          fi

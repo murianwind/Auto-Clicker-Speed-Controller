@@ -452,20 +452,19 @@ test("[release] 점(.)을 아무 글자로 보지 않는다 (3x4x6은 3.4.6이 �
   assert(bumpManifestStep(text).status !== 0, "단계가 실패해야 함");
 });
 
-// ── main에 버전 커밋 ──────────────────────────
+// ── 버전 커밋 ─────────────────────────────────
 const NEW_COMMIT = 'c'.repeat(40);
-const commitRoutes = (refResult = { object: { sha: NEW_COMMIT } }) => [
+const commitObjectRoutes = [
   [`^GET .*/git/commits/${SHA}$`, { sha: SHA, tree: { sha: 'tree-base' } }],
   ['^POST .*/git/trees$', { sha: 'tree-new' }],
   ['^POST .*/git/commits$', { sha: NEW_COMMIT }],
-  ['^PATCH .*/git/refs/heads/main$', refResult],
 ];
-const commitStep = routes => runStep(stepNamed("main에 버전 커밋"), {
-  env: { ...workflowEnv(), SHA, VERSION: '3.5.1' }, files: { 'manifest.json': MANIFEST_TEXT }, routes,
+const commitStep = () => runStep(stepNamed("버전 커밋 만들기"), {
+  env: { ...workflowEnv(), SHA, VERSION: '3.5.1' }, files: { 'manifest.json': MANIFEST_TEXT }, routes: commitObjectRoutes,
 });
 
-test("[release] 실행한 커밋 위에 manifest.json만 바꾼 커밋을 만들어 main을 빨리 감기로 옮긴다", () => {
-  const result = commitStep(commitRoutes());
+test("[release] 실행한 커밋 위에 manifest.json만 바꾼 버전 커밋을 만들되 main은 아직 옮기지 않는다", () => {
+  const result = commitStep();
   assertEqual(result.status, 0, `단계 실패: ${result.stderr}`);
   assertEqual(result.outputs.sha, NEW_COMMIT);
   const tree = result.input(2);
@@ -475,20 +474,67 @@ test("[release] 실행한 커밋 위에 manifest.json만 바꾼 커밋을 만들
   assertEqual(commit.tree, 'tree-new');
   assertEqual(JSON.stringify(commit.parents), JSON.stringify([SHA]));
   assertEqual(commit.message, 'chore: 버전 3.5.1');
-  assertEqual(result.calls[3], `PATCH repos/OWNER/REPO/git/refs/heads/main sha=${NEW_COMMIT} force=false`);
+  assert(!result.calls.some(c => c.startsWith('PATCH')), "이 단계에서 main을 옮기면 안 됨");
 });
 
-test("[release] 실행 중에 main이 바뀌어 빨리 감기가 안 되면 덮어쓰지 않고 멈춘다", () => {
-  const result = commitStep(commitRoutes({ __fail: true }));
-  assert(result.status !== 0, "단계가 실패해야 함");
-  assertEqual(result.outputs.sha, undefined);
-  assert(!result.calls.some(c => /force=true/.test(c)), "강제로 덮어쓰면 안 됨");
+// ── main 확인과 옮기기 ────────────────────────
+const mainCheckStep = mainSha => runStep(stepNamed("main이 실행한 커밋 그대로인지 확인"), {
+  env: { SHA }, routes: [['^GET .*/git/ref/heads/main$', { object: { sha: mainSha } }]],
 });
 
-test("[release] 단계 순서: 버전 정하기 → 검사 확인 → manifest 수정 → zip → 노트 → main에 커밋 → 릴리스", () => {
+test("[release] main이 실행한 커밋 그대로이면 통과한다", () => {
+  const { status, stderr } = mainCheckStep(SHA);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+});
+
+test("[release] main이 실행한 뒤 바뀌었으면(이미 끝난 실행의 Re-run 포함) 릴리스 전에 멈춘다", () => {
+  assert(mainCheckStep('d'.repeat(40)).status !== 0, "단계가 실패해야 함");
+});
+
+const moveMainStep = refResult => runStep(stepNamed("main을 버전 커밋으로 옮기기"), {
+  env: { TARGET: NEW_COMMIT, TAG: 'v3.5.1' }, routes: [['^PATCH .*/git/refs/heads/main$', refResult]],
+});
+
+test("[release] 릴리스 뒤 main을 버전 커밋으로 빨리 감기로만 옮긴다", () => {
+  const { status, stderr, calls } = moveMainStep({ object: { sha: NEW_COMMIT } });
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(calls.join('\n'), `PATCH repos/OWNER/REPO/git/refs/heads/main sha=${NEW_COMMIT} force=false`);
+});
+
+test("[release] 빨리 감기가 안 되면 덮어쓰지 않고 멈추며, 릴리스는 만들어졌다고 알린다", () => {
+  const { status, stdout, calls } = moveMainStep({ __fail: true });
+  assert(status !== 0, "단계가 실패해야 함");
+  assert(!calls.some(c => /force=true/.test(c)), "강제로 덮어쓰면 안 됨");
+  assert(/v3\.5\.1/.test(stdout) && /manifest\.json/.test(stdout), `안내 문구: ${stdout}`);
+});
+
+// ── 지난 릴리스 이후 새 커밋 ──────────────────
+const newCommitsStep = (prevTag, tagCommit) => runStep(stepNamed("지난 릴리스 이후 새 커밋이 있는지 확인"), {
+  env: { SHA, PREV_TAG: prevTag }, routes: [['^GET .*/commits/v3\\.5\\.0$', { sha: tagCommit }]],
+});
+
+test("[release] 실행한 커밋이 지난 릴리스의 커밋이면(새 변경 없음) 멈춘다", () => {
+  assert(newCommitsStep('v3.5.0', SHA).status !== 0, "단계가 실패해야 함");
+});
+
+test("[release] 지난 릴리스 이후 커밋이 있으면 통과한다", () => {
+  const { status, stderr } = newCommitsStep('v3.5.0', 'e'.repeat(40));
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+});
+
+test("[release] 지난 릴리스가 없으면 조회하지 않고 통과한다", () => {
+  const { status, stderr, calls } = newCommitsStep('', SHA);
+  assertEqual(status, 0, `단계 실패: ${stderr}`);
+  assertEqual(calls.length, 0);
+});
+
+// ── 단계 순서 ─────────────────────────────────
+test("[release] 단계 순서: 확인을 모두 마치고 버전 커밋·릴리스를 만든 뒤 마지막에 main을 옮긴다", () => {
+  // 릴리스가 실패하면 main은 그대로라 다시 실행할 수 있고, main이 이미 바뀐 Re-run은 릴리스 전에 멈춘다.
   const names = readSteps().map(s => s.name);
-  const order = ["새 버전 정하기", "같은 태그가 없는지 확인", "이 커밋의 검사가 모두 통과했는지 확인",
-    "manifest.json 버전 수정", "확장 프로그램 zip 만들기", "릴리스 노트 준비", "main에 버전 커밋", "릴리스 만들기"];
+  const order = ["새 버전 정하기", "지난 릴리스 이후 새 커밋이 있는지 확인", "같은 태그가 없는지 확인",
+    "이 커밋의 검사가 모두 통과했는지 확인", "manifest.json 버전 수정", "확장 프로그램 zip 만들기", "릴리스 노트 준비",
+    "버전 커밋 만들기", "main이 실행한 커밋 그대로인지 확인", "릴리스 만들기", "main을 버전 커밋으로 옮기기"];
   const positions = order.map(n => names.indexOf(n));
   assert(!positions.includes(-1), `없는 단계: ${order.filter((n, i) => positions[i] === -1).join(', ')}`);
   assertEqual(positions.join(','), [...positions].sort((x, y) => x - y).join(','), `지금 순서: ${names.join(' → ')}`);
