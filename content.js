@@ -12,6 +12,9 @@ let trackedVideo = null;
 let domObserver = null;
 let netflixSkipRetryTimer = null;
 let domBatchTimer = null;
+let netflixNextResumeTimer = null;   // pause 뒤 재생 재개(50ms) 타이머
+let netflixNextPausedVideo = null;   // 재개 타이머가 다시 재생할 영상
+let netflixNextSearchTimer = null;   // 다음화 버튼 탐색(200ms 간격) 타이머
 
 const NETFLIX_SKIP_RETRY_MS = 400;
 const NETFLIX_SKIP_MAX_RETRIES = 8;
@@ -169,6 +172,7 @@ function checkDom() {
         }, 2000);
       }
       window.netflixCreditFound = false;
+      stopNetflixNextSearch(); // 이전 영상의 다음화 탐색이 새 영상의 버튼을 누르지 않도록
       detachVideoListeners();
       trackedVideo = video;
       startEnforceLoop(video);
@@ -219,26 +223,32 @@ function tryRequestFullscreen() {
 // ── Netflix: 네이티브 pause/play 콤보로 OSD 활성화 후 다음화 클릭 ──
 function triggerNativePausePlay(video) {
   try {
+    stopNetflixNextSearch(); // 이전 탐색이 남아 있으면 먼저 정리 (pause 전에 해야 이 영상을 다시 재생하지 않음)
+
     // 1. 네이티브 video.pause() - CSP 우회 가능
     video.pause();
 
     // 2. 50ms 후 재생 재개 → 넷플릭스 UI가 OSD를 렌더링
-    setTimeout(() => {
+    //    타이머 핸들은 모듈 변수에 두어, 끄거나 페이지를 옮기면 resetUserSession이 취소합니다.
+    netflixNextPausedVideo = video;
+    netflixNextResumeTimer = setTimeout(() => {
+      netflixNextResumeTimer = null;
+      netflixNextPausedVideo = null;
       video.play().catch(e => {});
 
       // 3. OSD 렌더링 대기 후 다음화 버튼 탐색 (SVG 경로 기준)
       let attempts = 0;
-      const interval = setInterval(() => {
+      netflixNextSearchTimer = setInterval(() => {
         attempts++;
         const p = document.querySelector(`path[d="${NETFLIX_NEXT_PATH}"]`);
         const btn = p?.closest('button') || p?.closest('[role="button"]');
 
         if (btn) {
-          clearInterval(interval);
+          stopNetflixNextSearch();
           addLog('자동클릭', `다음화 버튼 클릭 (OSD 활성화 후 ${attempts}회 탐색)`);
           physicalClick(btn);
         } else if (attempts >= 50) {
-          clearInterval(interval);
+          stopNetflixNextSearch();
           addLog('오류', 'OSD 활성화 후 다음화 버튼을 찾을 수 없음');
           isProcessing = false;
           if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
@@ -250,6 +260,17 @@ function triggerNativePausePlay(video) {
     addLog('오류', `넷플릭스 pause/play 오류: ${e.message}`);
     isProcessing = false;
   }
+}
+
+// 다음화 탐색을 멈춥니다. 재생 재개 전에 멈추면 콤보가 멈춘 영상을 다시 재생해 일시정지로 남기지 않습니다.
+function stopNetflixNextSearch() {
+  if (netflixNextResumeTimer) {
+    clearTimeout(netflixNextResumeTimer);
+    netflixNextResumeTimer = null;
+    netflixNextPausedVideo.play().catch(e => {});
+    netflixNextPausedVideo = null;
+  }
+  if (netflixNextSearchTimer) { clearInterval(netflixNextSearchTimer); netflixNextSearchTimer = null; }
 }
 
 // ── Netflix 다음화: timeupdate 기반 (잔여 10초) ───────────────
@@ -398,6 +419,7 @@ function resetUserSession(reason) {
   if (enforceInterval) clearInterval(enforceInterval);
   if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
   stopNetflixSkipRetry();
+  stopNetflixNextSearch();
   isProcessing = false;
 }
 
