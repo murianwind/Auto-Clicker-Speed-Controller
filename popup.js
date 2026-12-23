@@ -36,6 +36,20 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ── 업데이트 체크 ─────────────────────────────────────────────
+// 점으로 나눈 숫자를 앞자리부터 비교해, 최신 릴리스가 설치 버전보다 높을 때만 true입니다.
+// (빠진 자리는 0으로 보고, 숫자 형식이 아니면 업데이트로 안내하지 않습니다)
+function isNewerVersion(latest, current) {
+  const parse = v => (/^\d+(\.\d+)*$/.test(v) ? v.split('.').map(Number) : null);
+  const a = parse(latest);
+  const b = parse(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
+}
+
 async function checkUpdate() {
   const section = document.getElementById('updateSection');
   const badge = document.getElementById('updateBadge');
@@ -58,7 +72,7 @@ async function checkUpdate() {
     const latestVersion = latestTag.replace(/^[vV]/, "");
     const zipAsset = release.assets?.find(a => a.name.endsWith('.zip'));
 
-    if (latestVersion === currentVersion) {
+    if (!isNewerVersion(latestVersion, currentVersion)) {
       badge.textContent = `최신 버전 v${currentVersion}`;
       badge.className = "update-badge badge-latest";
     } else {

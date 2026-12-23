@@ -100,3 +100,12 @@ test('[manifest] 실제 호출 형태는 쓰는 것으로 본다', () => {
   assert(usesPermission('chrome.storage.onChanged.addListener(fn);', 'storage'), 'storage.onChanged');
   assert(usesPermission('chrome.downloads.download({ url });', 'downloads'), 'downloads.download');
 });
+
+test("[manifest] 쓰지 않는 host_permissions(<all_urls>)는 선언하지 않는다", () => {
+  assert(!('host_permissions' in manifest), JSON.stringify(manifest.host_permissions));
+});
+
+test("[manifest] 콘텐츠 스크립트는 host_permissions 없이도 모든 사이트에 들어간다", () => {
+  const matches = (manifest.content_scripts || []).flatMap(entry => entry.matches || []);
+  assert(matches.includes('<all_urls>'), JSON.stringify(matches));
+});

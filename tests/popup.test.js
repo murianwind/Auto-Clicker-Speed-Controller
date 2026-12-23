@@ -66,3 +66,27 @@ test("[popup] 사이트를 추가하면 소문자로 저장하고 목록에 글�
   assertEqual(env.chrome.storage.sync.data.allowedSites[0], "<b>plex</b>");
   assertEqual(shownSites(env)[0], "<b>plex</b>");
 });
+
+// ── 업데이트 확인 버전 비교 (#21) ─────────────────
+const isNewer = (latest, current) => openPopup().get('isNewerVersion')(latest, current);
+
+[
+  ["3.5.2", "3.5.1", true],
+  ["3.10.0", "3.9.9", true],
+  ["4.0.0", "3.99.99", true],
+  ["3.5.1", "3.5.1", false],
+  ["3.5.0", "3.5.1", false],
+  ["3.4.10", "3.5.0", false],
+  ["3.5", "3.5.0", false],
+  ["3.5.0.1", "3.5.0", true],
+].forEach(([latest, current, expected]) => {
+  test(`[update] 최신 릴리스 ${latest}, 설치 버전 ${current}이면 업데이트 ${expected ? '있음' : '없음'}`, () => {
+    assertEqual(isNewer(latest, current), expected);
+  });
+});
+
+test("[update] 버전 형식이 아니면 업데이트로 안내하지 않는다", () => {
+  assertEqual(isNewer("nightly", "3.5.1"), false);
+  assertEqual(isNewer("3.5.x", "3.5.1"), false);
+  assertEqual(isNewer("", "3.5.1"), false);
+});
