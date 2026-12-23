@@ -48,8 +48,9 @@ function parseKeywords(str) {
   return (str || "").split(',').map(s => s.trim()).filter(Boolean);
 }
 
+// 주소의 쿼리·해시는 보지 않습니다. (다른 사이트 주소의 ?next=https://www.netflix.com/ 같은 값으로 켜지지 않도록)
 function isSiteMatched(url, sites) {
-  const lowerUrl = url.toLowerCase();
+  const lowerUrl = url.split(/[?#]/)[0].toLowerCase();
   return (sites || []).some(site => site && lowerUrl.includes(site.toLowerCase()));
 }
 

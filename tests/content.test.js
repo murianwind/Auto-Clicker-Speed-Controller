@@ -57,6 +57,18 @@ test("[site] 등록한 사이트가 없으면 대상이 아니다", () => {
 test("[site] 빈 문자열 사이트는 무시한다", () => {
   assert(!fn('isSiteMatched')("https://www.netflix.com", [""]));
 });
+test("[site] 다른 사이트 주소의 쿼리나 해시에 등록한 문자열이 있어도 대상이 아니다", () => {
+  assert(!fn('isSiteMatched')("https://mail.example.com/login?next=https://www.netflix.com/", ["netflix.com"]));
+  assert(!fn('isSiteMatched')("https://mail.example.com/inbox#netflix", ["netflix"]));
+});
+test("[site] 포트나 경로까지 등록해도 쿼리 앞부분과 맞으면 대상이다", () => {
+  assert(fn('isSiteMatched')("http://192.168.0.5:32400/web/index.html?x=1", ["192.168.0.5:32400"]));
+  assert(fn('isSiteMatched')("https://app.plex.tv/desktop/#!/server", ["app.plex.tv/desktop"]));
+});
+test("[site] 다른 사이트 주소의 쿼리에 등록한 문자열이 있어도 DOM 감시를 시작하지 않는다", () => {
+  const env = loadContent({ url: "https://mail.example.com/login?next=https://www.netflix.com/" });
+  assertEqual(env.activeObserverCount(), 0);
+});
 test("[site] 대상 사이트에서 불러오면 DOM 감시를 시작한다", () => {
   assertEqual(loadContent().activeObserverCount(), 1);
 });
@@ -697,3 +709,11 @@ test("[log] 대상 사이트의 로그에는 주소의 쿼리와 해시를 빼�
   assert(logs.every(line => !line.includes('secret') && !line.includes('#t=')), logs.join('\n'));
 });
 
+
+test("[log] 대상 사이트에서 전체 기능을 끈 뒤 페이지를 이동하면 로그를 더 남기지 않는다", () => {
+  const env = loadContent();
+  setMasterSwitch(env, false);
+  const before = debugLogs(env).length;
+  env.window.dispatchEvent({ type: 'popstate' });
+  assertEqual(debugLogs(env).length, before, debugLogs(env).join('\n'));
+});
