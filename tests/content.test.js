@@ -709,13 +709,14 @@ test("[log] 대상 사이트의 로그에는 주소의 쿼리와 해시를 빼�
   assert(logs.every(line => !line.includes('secret') && !line.includes('#t=')), logs.join('\n'));
 });
 
-
 test("[log] 대상 사이트에서 전체 기능을 끈 뒤 페이지를 이동하면 로그를 더 남기지 않는다", () => {
   const env = loadContent();
   setMasterSwitch(env, false);
   const before = debugLogs(env).length;
   env.window.dispatchEvent({ type: 'popstate' });
   assertEqual(debugLogs(env).length, before, debugLogs(env).join('\n'));
+});
+
 // ── 페이지 이동 시 영상 리스너 정리 (#26) ─────────
 test("[session] 넷플릭스에서 페이지를 이동하면 이전 영상의 종료 임박 감지가 다음화 처리를 시작하지 않는다", () => {
   const env = loadContent();
