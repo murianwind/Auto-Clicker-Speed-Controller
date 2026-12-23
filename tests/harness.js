@@ -107,6 +107,7 @@ class MockElement extends MockEventTarget {
     this.parent = null;
     this.clickCount = 0;
     this.dataset = {};
+    this.style = {};
     this.rawHTML = null;
     Object.assign(this, props);
   }

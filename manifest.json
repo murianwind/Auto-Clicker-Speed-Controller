@@ -3,7 +3,6 @@
   "name": "Auto Clicker & Speed Controller",
   "version": "3.5.1",
   "permissions": ["storage", "downloads"],
-  "host_permissions": ["<all_urls>"],
   "action": {
     "default_popup": "popup.html"
   },
