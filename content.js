@@ -7,7 +7,7 @@ let hasUserChangedSpeed = false;
 
 let enforceInterval = null;
 let sessionCheckTimeout = null;
-let netflixProcessingTimer = null;
+let processingTimer = null;      // 다음화 처리 잠금(isProcessing)을 푸는 타이머
 let trackedVideo = null;
 let domObserver = null;
 let netflixSkipRetryTimer = null;
@@ -170,13 +170,7 @@ function checkDom() {
       // - 12초를 그대로 두지 않는 이유: 로그 실측 결과, 새 영상 시작 직후 뜨는
       //   오프닝/줄거리 건너뛰기 버튼의 첫 감지가 정확히 잠금 만료 시점(12~13초 후)까지
       //   지연되어 버튼을 놓치는 문제가 확인됨 (4:00:22→4:00:34, 10:51:08→10:51:21)
-      if (isProcessing) {
-        if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
-        netflixProcessingTimer = setTimeout(() => {
-          isProcessing = false;
-          netflixProcessingTimer = null;
-        }, 2000);
-      }
+      if (isProcessing) lockProcessing(2000);
       window.netflixCreditFound = false;
       stopNetflixNextSearch(); // 이전 영상의 다음화 탐색이 새 영상의 버튼을 누르지 않도록
       detachVideoListeners();
@@ -246,8 +240,7 @@ function triggerNativePausePlay(video) {
       let attempts = 0;
       netflixNextSearchTimer = setInterval(() => {
         attempts++;
-        const p = document.querySelector(`path[d="${NETFLIX_NEXT_PATH}"]`);
-        const btn = p?.closest('button') || p?.closest('[role="button"]');
+        const btn = findNetflixNextButton();
 
         if (btn) {
           stopNetflixNextSearch();
@@ -256,15 +249,14 @@ function triggerNativePausePlay(video) {
         } else if (attempts >= 50) {
           stopNetflixNextSearch();
           addLog('오류', 'OSD 활성화 후 다음화 버튼을 찾을 수 없음');
-          isProcessing = false;
-          if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
+          unlockProcessing();
         }
       }, 200);
     }, 50);
 
   } catch(e) {
     addLog('오류', `넷플릭스 pause/play 오류: ${e.message}`);
-    isProcessing = false;
+    unlockProcessing();
   }
 }
 
@@ -287,12 +279,7 @@ function timeUpdateHandler(e) {
   const creditFound = window.netflixCreditFound || false;
   if (!creditFound && !isNearEnd(video, config.netflixSkipSeconds)) return;
 
-  isProcessing = true;
-  if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
-  netflixProcessingTimer = setTimeout(() => {
-    isProcessing = false;
-    netflixProcessingTimer = null;
-  }, 12000);
+  lockProcessing(12000);
 
   addLog('자동넘기기', '종료 10초 전 감지 - 네이티브 pause/play 콤보 실행');
   triggerNativePausePlay(video);
@@ -308,15 +295,9 @@ function handleGenericButtons() {
     const remaining = (video && isFinite(video.duration) && video.duration > 0)
       ? video.duration - video.currentTime : Infinity;
     if (remaining <= config.netflixSkipSeconds) {
-      const p = document.querySelector(`path[d="${NETFLIX_NEXT_PATH}"]`);
-      const btn = p?.closest('button') || p?.closest('[role="button"]');
+      const btn = findNetflixNextButton();
       if (btn) {
-        isProcessing = true;
-        if (netflixProcessingTimer) clearTimeout(netflixProcessingTimer);
-        netflixProcessingTimer = setTimeout(() => {
-          isProcessing = false;
-          netflixProcessingTimer = null;
-        }, 5000);
+        lockProcessing(5000);
         addLog('자동클릭', '다음화 버튼 (MutationObserver 감지)');
         physicalClick(btn);
         return;
@@ -335,10 +316,9 @@ function handleGenericButtons() {
       if (window.location.hostname.includes('plex') && text.includes('크레딧')) {
         const nextBtn = document.querySelector('[data-testid="nextButton"]');
         if (nextBtn) {
-          isProcessing = true;
+          lockProcessing(3000);
           addLog('자동클릭', `키워드: "${matchedKeyword}" | 내용: "${text}"`);
           physicalClick(nextBtn);
-          setTimeout(() => { isProcessing = false; }, 3000);
           return;
         }
       } else {
@@ -392,6 +372,25 @@ function stopNetflixSkipRetry() {
   if (netflixSkipRetryTimer) { clearInterval(netflixSkipRetryTimer); netflixSkipRetryTimer = null; }
 }
 
+// ── 다음화 처리 잠금 ──────────────────────────────────────────
+// 잠그는 동안 다음화·키워드 버튼을 다시 누르지 않습니다. 이미 잠겨 있으면 남은 시간을 ms로 새로 잡습니다.
+function lockProcessing(ms) {
+  isProcessing = true;
+  if (processingTimer) clearTimeout(processingTimer);
+  processingTimer = setTimeout(unlockProcessing, ms);
+}
+
+function unlockProcessing() {
+  isProcessing = false;
+  if (processingTimer) { clearTimeout(processingTimer); processingTimer = null; }
+}
+
+// 넷플릭스 OSD의 다음화 버튼 (SVG 경로로 찾습니다)
+function findNetflixNextButton() {
+  const p = document.querySelector(`path[d="${NETFLIX_NEXT_PATH}"]`);
+  return p?.closest('button') || p?.closest('[role="button"]') || null;
+}
+
 // ── 물리 클릭 ─────────────────────────────────────────────────
 function physicalClick(element) {
   const rect = element.getBoundingClientRect();
@@ -404,7 +403,6 @@ function startEnforceLoop(video) {
   if (enforceInterval) clearInterval(enforceInterval);
   if (!window.location.hostname.includes('plex')) return;
   enforceInterval = setInterval(() => {
-    if (!video) { clearInterval(enforceInterval); return; }
     const subElement = document.querySelector('[data-testid="subtitlesStream"]');
     const hasSub = subElement ? !subElement.innerText.includes('없음') : false;
     const finalRate = resolvePlexRate(hasSub, config, userTargetRate, hasUserChangedSpeed);
@@ -425,10 +423,9 @@ function resetUserSession(reason) {
   trackedVideo = null;
   window.netflixCreditFound = false;
   if (enforceInterval) clearInterval(enforceInterval);
-  if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
   stopNetflixSkipRetry();
   stopNetflixNextSearch();
-  isProcessing = false;
+  unlockProcessing();
 }
 
 // ── Plex UI 배속 텍스트 동기화 ───────────────────────────────

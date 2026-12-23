@@ -766,3 +766,48 @@ test("[site] 대상 사이트 목록이 바뀌어도 이 페이지가 계속 대
   assertEqual(env.activeObserverCount(), 1);
   assertEqual(env.document.listenerCount('click'), 1);
 });
+
+// ── 다음화 처리 잠금 (#24) ──────────────────────
+/** 플렉스에서 크레딧 버튼과 다음화 버튼을 화면에 넣고, 다음화 버튼이 눌린 횟수를 셉니다. */
+function showPlexCredits(env) {
+  const credit = new MockElement('button', { text: "크레딧 건너뛰기" });
+  const next = new MockElement('button', { attrs: { 'data-testid': "nextButton" } });
+  env.document.body.append(credit, next);
+  const clicks = { count: 0 };
+  next.addEventListener('click', () => clicks.count++);
+  return clicks;
+}
+
+test("[lock] 플렉스 크레딧에서 다음화를 누르면 3초 동안은 다시 누르지 않고 3초 뒤에는 다시 누른다", () => {
+  const env = loadContent({ url: PLEX_URL });
+  const clicks = showPlexCredits(env);
+  env.mutate();
+  assertEqual(clicks.count, 1);
+  env.clock.advance(2000);
+  env.mutate();
+  assertEqual(clicks.count, 1, "잠금 중");
+  env.clock.advance(1000);
+  env.mutate();
+  assertEqual(clicks.count, 2);
+});
+
+test("[lock] 플렉스 다음화 잠금 중에 페이지를 이동하면 잠금이 풀리고 잠금 타이머가 남지 않는다", () => {
+  const env = loadContent({ url: PLEX_URL });
+  showPlexCredits(env);
+  env.mutate();
+  assertEqual(env.get('isProcessing'), true, "전제: 잠금");
+  env.window.dispatchEvent({ type: 'popstate' });
+  assertEqual(env.get('isProcessing'), false);
+  assertEqual(env.clock.timers.size, 0, `남은 타이머 ${env.clock.timers.size}개`);
+});
+
+test("[lock] 넷플릭스 화면 감시로 다음화 버튼을 누르면 5초 뒤 잠금이 풀린다", () => {
+  const env = loadContent();
+  playVideo(env, { duration: 3600, currentTime: 3595 });
+  const clicks = showNextEpisodeButton(env);
+  env.mutate();
+  assertEqual(clicks.count, 1);
+  assertEqual(env.get('isProcessing'), true);
+  env.clock.advance(5000);
+  assertEqual(env.get('isProcessing'), false);
+});
