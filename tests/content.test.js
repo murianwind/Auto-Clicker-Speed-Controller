@@ -673,3 +673,27 @@ test("[netflix-next] 재생 재개(50ms) 전에 전체 기능을 끄면 영상�
   setMasterSwitch(env, false);
   assertEqual(video.paused, false);
 });
+
+// ── 디버그 로그와 대상 사이트 (보안 점검) ─────────
+const debugLogs = env => env.chrome.storage.local.data.debugLogs || [];
+
+test("[log] 대상이 아닌 사이트에서 페이지를 이동해도 디버그 로그를 남기지 않는다", () => {
+  const env = loadContent({ url: "https://mail.example.com/inbox?token=secret#msg" });
+  env.window.dispatchEvent({ type: 'popstate' });
+  assertEqual(debugLogs(env).length, 0, debugLogs(env).join('\n'));
+});
+
+test("[log] 대상이 아닌 사이트에서 전체 기능을 꺼도 디버그 로그를 남기지 않는다", () => {
+  const env = loadContent({ url: "https://mail.example.com/inbox?token=secret" });
+  setMasterSwitch(env, false);
+  assertEqual(debugLogs(env).length, 0, debugLogs(env).join('\n'));
+});
+
+test("[log] 대상 사이트의 로그에는 주소의 쿼리와 해시를 빼고 origin과 경로만 남긴다", () => {
+  const env = loadContent({ url: "https://www.netflix.com/watch/123?trackId=abc&token=secret#t=10" });
+  env.window.dispatchEvent({ type: 'popstate' });
+  const logs = debugLogs(env);
+  assert(logs.some(line => line.endsWith('URL: https://www.netflix.com/watch/123')), logs.join('\n'));
+  assert(logs.every(line => !line.includes('secret') && !line.includes('#t=')), logs.join('\n'));
+});
+

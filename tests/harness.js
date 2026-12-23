@@ -292,7 +292,7 @@ function loadScripts(files, { url = "https://www.netflix.com/watch/1", sync = {}
 
   const window = new MockEventTarget();
   Object.assign(window, {
-    location: { href: url, hostname: new URL(url).hostname },
+    location: (({ href, hostname, origin, pathname }) => ({ href, hostname, origin, pathname }))(new URL(url)),
     history: { backCount: 0, back() { this.backCount++; } },
   });
 

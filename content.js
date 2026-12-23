@@ -25,13 +25,16 @@ const NETFLIX_NEXT_PATH = "M22 3h-2v18h2zm-17.71.62C3.29 3 2 3.72 2 4.89v14.22a1
 const MAX_LOG = 100;
 
 // ── 로그 ─────────────────────────────────────────────────────
+// 기능이 켜진 대상 사이트에서만 남깁니다. (이 스크립트는 모든 사이트에 들어가므로 관계없는 사이트는 기록하지 않습니다)
+// 주소는 쿼리·해시에 토큰 같은 값이 담길 수 있어 origin과 경로만 남깁니다.
 function addLog(type, message) {
+  if (!domObserver) return;
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
   const ampm = now.getHours() < 12 ? '오전' : '오후';
   const h = now.getHours() % 12 || 12;
   const timestamp = `[${now.getFullYear()}. ${now.getMonth()+1}. ${now.getDate()}. ${ampm} ${h}:${pad(now.getMinutes())}:${pad(now.getSeconds())}]`;
-  const line = `${timestamp} [${type}] ${message} | URL: ${window.location.href}`;
+  const line = `${timestamp} [${type}] ${message} | URL: ${window.location.origin}${window.location.pathname}`;
   chrome.storage.local.get({ debugLogs: [] }, (items) => {
     const log = items.debugLogs;
     log.push(line);
@@ -94,13 +97,16 @@ function startFeatures() {
   startObserver();
 }
 
+// 켜져 있지 않으면 멈출 것이 없습니다. 세션 초기화 로그는 감시를 끊기 전에 남깁니다.
 function stopFeatures(reason) {
-  if (domObserver) { domObserver.disconnect(); domObserver = null; }
+  if (!domObserver) return;
+  detachVideoListeners();
+  resetUserSession(reason);
+  domObserver.disconnect();
+  domObserver = null;
   cancelDomCheck();
   document.removeEventListener('click', handleSpeedMenuClick, true);
-  detachVideoListeners();
   if (sessionCheckTimeout) { clearTimeout(sessionCheckTimeout); sessionCheckTimeout = null; }
-  resetUserSession(reason);
 }
 
 // ── Plex 배속 수동 변경 감지 ──────────────────────────────────
