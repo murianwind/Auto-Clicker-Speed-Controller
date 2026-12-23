@@ -716,4 +716,53 @@ test("[log] 대상 사이트에서 전체 기능을 끈 뒤 페이지를 이동�
   const before = debugLogs(env).length;
   env.window.dispatchEvent({ type: 'popstate' });
   assertEqual(debugLogs(env).length, before, debugLogs(env).join('\n'));
+// ── 페이지 이동 시 영상 리스너 정리 (#26) ─────────
+test("[session] 넷플릭스에서 페이지를 이동하면 이전 영상의 종료 임박 감지가 다음화 처리를 시작하지 않는다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  env.window.dispatchEvent({ type: 'popstate' });
+  video.currentTime = 3595;
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), false);
+  assertEqual(video.listenerCount('timeupdate'), 0);
+  assertEqual(video.listenerCount('play'), 0);
+});
+
+test("[session] 페이지를 이동하면 크레딧 버튼을 봤다는 표시를 지운다", () => {
+  const env = loadContent();
+  playVideo(env, { duration: 3600, currentTime: 100 });
+  env.window.netflixCreditFound = true;
+  env.window.dispatchEvent({ type: 'popstate' });
+  assertEqual(env.window.netflixCreditFound, false);
+});
+
+// ── 대상 사이트 목록 변경 반영 (#19) ─────────────
+test("[site] 열린 페이지를 대상 사이트로 추가하면 바로 DOM 감시를 시작한다", () => {
+  const env = loadContent({ url: "https://www.youtube.com/watch", sync: { allowedSites: ["netflix"] } });
+  assertEqual(env.activeObserverCount(), 0, "전제: 대상 아님");
+  env.chrome.storage.sync.set({ allowedSites: ["netflix", "youtube"] });
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
+});
+
+test("[site] 열린 페이지를 대상 사이트에서 지우면 바로 기능을 멈춘다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  env.chrome.storage.sync.set({ allowedSites: ["plex"] });
+  assertEqual(env.activeObserverCount(), 0);
+  assertEqual(env.document.listenerCount('click'), 0);
+  assertEqual(video.listenerCount('timeupdate'), 0);
+});
+
+test("[site] 전체 기능이 꺼진 상태에서 대상 사이트로 추가해도 감시를 시작하지 않는다", () => {
+  const env = loadContent({ url: "https://www.youtube.com/watch", sync: { allowedSites: ["netflix"], masterSwitch: false } });
+  env.chrome.storage.sync.set({ allowedSites: ["youtube"] });
+  assertEqual(env.activeObserverCount(), 0);
+});
+
+test("[site] 대상 사이트 목록이 바뀌어도 이 페이지가 계속 대상이면 감시는 하나만 둔다", () => {
+  const env = loadContent();
+  env.chrome.storage.sync.set({ allowedSites: ["netflix", "plex", "youtube"] });
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
 });

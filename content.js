@@ -101,7 +101,6 @@ function startFeatures() {
 // 켜져 있지 않으면 멈출 것이 없습니다. 세션 초기화 로그는 감시를 끊기 전에 남깁니다.
 function stopFeatures(reason) {
   if (!domObserver) return;
-  detachVideoListeners();
   resetUserSession(reason);
   domObserver.disconnect();
   domObserver = null;
@@ -422,7 +421,9 @@ function resetUserSession(reason) {
   userTargetRate = null;
   hasUserChangedSpeed = false;
   lastVideoSrc = "";
+  detachVideoListeners(); // 참조만 버리면 이전 영상의 timeupdate가 계속 다음화 처리를 시작할 수 있습니다.
   trackedVideo = null;
+  window.netflixCreditFound = false;
   if (enforceInterval) clearInterval(enforceInterval);
   if (netflixProcessingTimer) { clearTimeout(netflixProcessingTimer); netflixProcessingTimer = null; }
   stopNetflixSkipRetry();
@@ -451,6 +452,10 @@ chrome.storage.onChanged.addListener((changes) => {
     config.masterSwitch = changes.masterSwitch.newValue !== false;
     if (!config.masterSwitch) stopFeatures("마스터 스위치 OFF");
     else init();
+  } else if (changes.allowedSites && config.masterSwitch) {
+    // 열린 탭에도 바로 반영합니다: 대상이 되면 켜고(이미 켜져 있으면 그대로), 빠지면 멈춥니다.
+    if (isSiteMatched(window.location.href, changes.allowedSites.newValue)) init();
+    else stopFeatures("대상 사이트에서 제외");
   }
 });
 
