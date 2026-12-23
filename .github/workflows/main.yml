@@ -6,13 +6,18 @@ on:
   pull_request:
     branches: ["**"]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run tests
         run: |
@@ -51,8 +56,9 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
 
           # ── 실패 상세 ────────────────────────────────────────────────────
-          FAIL_COUNT=$(grep -c "^❌" test-output.txt 2>/dev/null || echo 0)
-          if [ "$FAIL_COUNT" -gt "0" ]; then
+          # grep -c 는 찾은 줄이 없으면 0을 찍고 실패(1)로 끝나므로, 0을 한 번 더 찍지 않도록 || true 를 씁니다.
+          FAIL_COUNT=$(grep -c "^❌" test-output.txt 2>/dev/null || true)
+          if [ "${FAIL_COUNT:-0}" -gt 0 ]; then
             echo "---" >> $GITHUB_STEP_SUMMARY
             echo "### ❌ 실패 상세" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY

@@ -9,37 +9,13 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { test, assert, assertEqual } = require('./framework');
+const { blockAfter, parseEnvBlock, readSteps: readWorkflowSteps } = require('./workflow');
 
 const ROOT = path.join(__dirname, '..');
 const WORKFLOW = path.join(ROOT, '.github', 'workflows', 'release.yml');
 const SHA = 'a'.repeat(40);
 
 const workflowText = () => fs.readFileSync(WORKFLOW, 'utf8');
-
-/** 들여쓰기가 key 줄보다 깊은 다음 줄들(블록 본문)을 key 줄 기준으로 잘라 돌려줍니다. */
-function blockAfter(lines, index) {
-  const keyIndent = lines[index].search(/\S/);
-  const body = [];
-  for (let i = index + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim() !== '' && line.search(/\S/) <= keyIndent) break;
-    body.push(line);
-  }
-  const filled = body.filter(l => l.trim());
-  if (!filled.length) return '';
-  const bodyIndent = Math.min(...filled.map(l => l.search(/\S/)));
-  return body.map(l => l.slice(bodyIndent)).join('\n').trimEnd();
-}
-
-/** "KEY: 값" 줄들을 객체로 바꿉니다. 값을 감싼 따옴표는 벗깁니다. */
-function parseEnvBlock(text) {
-  const env = {};
-  text.split('\n').forEach(entry => {
-    const pair = entry.match(/^([A-Za-z_][A-Za-z0-9_]*):\s*(.+)$/);
-    if (pair) env[pair[1]] = pair[2].trim().replace(/^"(.*)"$/, '$1');
-  });
-  return env;
-}
 
 /** 맨 위(들여쓰기 0) 키의 블록 본문을 돌려줍니다. */
 function topLevelBlock(key) {
@@ -49,31 +25,7 @@ function topLevelBlock(key) {
   return blockAfter(lines, index);
 }
 
-/** release.yml의 단계마다 이름, env, run 스크립트를 뽑습니다. (YAML 전체가 아니라 워크플로 단계 형식만 다루는 작은 해석기) */
-function readSteps() {
-  const lines = workflowText().split(/\r?\n/);
-  const steps = [];
-  let inSteps = false;
-  let stepIndent = null;
-  lines.forEach((line, i) => {
-    if (/^\s*steps:\s*$/.test(line)) { inSteps = true; stepIndent = null; return; }
-    // 단계는 steps: 아래 같은 들여쓰기의 "- "로 시작합니다. (name이 없는 "- uses:" 단계도 포함)
-    const item = line.match(/^(\s*)- /);
-    if (inSteps && item && (stepIndent === null || item[1].length === stepIndent)) {
-      stepIndent = item[1].length;
-      steps.push({ name: null, env: {}, run: null });
-    }
-    const current = inSteps ? steps[steps.length - 1] : null;
-    if (!current) return;
-    const name = line.match(/^\s*(?:- )?name:\s*(.+)$/);
-    if (name && current.name === null) current.name = name[1].trim();
-    // run: | 와 run: > 는 아래 블록을, 한 줄 run: 은 그 값을 스크립트로 봅니다.
-    const run = line.match(/^\s*(?:- )?run:\s*(.*)$/);
-    if (run) current.run = /^[|>][-+]?$/.test(run[1].trim()) ? blockAfter(lines, i) : run[1].trim();
-    if (/^\s*env:\s*$/.test(line)) Object.assign(current.env, parseEnvBlock(blockAfter(lines, i)));
-  });
-  return steps;
-}
+const readSteps = () => readWorkflowSteps(workflowText());
 
 const stepLabel = step => step.name || "(이름 없는 단계)";
 
