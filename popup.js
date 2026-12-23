@@ -50,21 +50,24 @@ function isNewerVersion(latest, current) {
   return false;
 }
 
-async function checkUpdate() {
+// then 체인으로 써서, 테스트가 바로 응답하는 가짜 fetch로 받아 오기부터 그리기까지 동기로 확인할 수 있습니다.
+function checkUpdate() {
   const badge = document.getElementById('updateBadge');
   document.getElementById('updateSection').classList.add('visible');
 
-  try {
-    const res = await fetch(
-      `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
-      { headers: { Accept: "application/vnd.github+json" } }
-    );
-    if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-    showUpdateResult(await res.json());
-  } catch (e) {
-    badge.textContent = "확인 실패";
-    badge.className = "update-badge badge-error";
-  }
+  return fetch(
+    `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
+    { headers: { Accept: "application/vnd.github+json" } }
+  )
+    .then(res => {
+      if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+      return res.json();
+    })
+    .then(showUpdateResult)
+    .catch(() => {
+      badge.textContent = "확인 실패";
+      badge.className = "update-badge badge-error";
+    });
 }
 
 // 받은 최신 릴리스를 설치 버전과 비교해 업데이트 영역을 그립니다.
