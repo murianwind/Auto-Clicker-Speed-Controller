@@ -90,3 +90,37 @@ test("[update] 버전 형식이 아니면 업데이트로 안내하지 않는다
   assertEqual(isNewer("3.5.x", "3.5.1"), false);
   assertEqual(isNewer("", "3.5.1"), false);
 });
+
+/** 받은 최신 릴리스로 업데이트 영역을 그린 뒤 배지와 상세 영역을 돌려줍니다. */
+function showRelease(tag) {
+  const env = openPopup();
+  const detail = env.document.getElementById('updateDetail');
+  detail.style = { display: "none" };
+  env.get('showUpdateResult')({ tag_name: tag, html_url: "https://example.com/release", assets: [] });
+  const current = env.chrome.runtime.getManifest().version;
+  return { badge: env.document.getElementById('updateBadge'), detail, current };
+}
+
+/** 설치 버전의 끝자리를 delta만큼 바꾼 태그를 만듭니다. */
+const tagNear = delta => {
+  const parts = openPopup().chrome.runtime.getManifest().version.split('.').map(Number);
+  parts[parts.length - 1] += delta;
+  return `v${parts.join('.')}`;
+};
+
+test("[update] 최신 릴리스가 설치 버전보다 낮으면 '최신 버전'으로 보여 주고 상세 영역을 감춘다", () => {
+  const { badge, detail, current } = showRelease(tagNear(-1));
+  assertEqual(badge.textContent, `최신 버전 v${current}`);
+  assertEqual(detail.style.display, "none");
+});
+
+test("[update] 최신 릴리스가 설치 버전과 같으면 '최신 버전'으로 보여 준다", () => {
+  const { badge, current } = showRelease(tagNear(0));
+  assertEqual(badge.textContent, `최신 버전 v${current}`);
+});
+
+test("[update] 최신 릴리스가 설치 버전보다 높으면 '업데이트 있음'과 상세 영역을 보여 준다", () => {
+  const { badge, detail } = showRelease(tagNear(1));
+  assertEqual(badge.textContent, "업데이트 있음");
+  assertEqual(detail.style.display, "block");
+});

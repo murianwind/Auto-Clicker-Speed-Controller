@@ -51,13 +51,8 @@ function isNewerVersion(latest, current) {
 }
 
 async function checkUpdate() {
-  const section = document.getElementById('updateSection');
   const badge = document.getElementById('updateBadge');
-  const detail = document.getElementById('updateDetail');
-  const versionText = document.getElementById('versionText');
-  const downloadBtn = document.getElementById('downloadBtn');
-
-  section.classList.add('visible');
+  document.getElementById('updateSection').classList.add('visible');
 
   try {
     const res = await fetch(
@@ -65,50 +60,58 @@ async function checkUpdate() {
       { headers: { Accept: "application/vnd.github+json" } }
     );
     if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-
-    const release = await res.json();
-    const latestTag = release.tag_name;
-    const currentVersion = chrome.runtime.getManifest().version;
-    const latestVersion = latestTag.replace(/^[vV]/, "");
-    const zipAsset = release.assets?.find(a => a.name.endsWith('.zip'));
-
-    if (!isNewerVersion(latestVersion, currentVersion)) {
-      badge.textContent = `최신 버전 v${currentVersion}`;
-      badge.className = "update-badge badge-latest";
-    } else {
-      badge.textContent = "업데이트 있음";
-      badge.className = "update-badge badge-new";
-      detail.style.display = "block";
-      versionText.textContent = `현재 v${currentVersion} → 최신 ${latestTag}`;
-
-      if (zipAsset) {
-        downloadBtn.addEventListener('click', () => {
-          downloadBtn.disabled = true;
-          downloadBtn.textContent = "다운로드 중...";
-          chrome.downloads.download(
-            { url: zipAsset.browser_download_url, filename: zipAsset.name },
-            () => {
-              if (chrome.runtime.lastError) {
-                downloadBtn.disabled = false;
-                downloadBtn.textContent = "zip 다운로드";
-                badge.textContent = "다운로드 실패";
-                badge.className = "update-badge badge-error";
-              } else {
-                downloadBtn.textContent = "다운로드 완료";
-              }
-            }
-          );
-        });
-      } else {
-        downloadBtn.textContent = "릴리스 페이지";
-        downloadBtn.addEventListener('click', () => {
-          chrome.tabs.create({ url: release.html_url });
-        });
-      }
-    }
+    showUpdateResult(await res.json());
   } catch (e) {
     badge.textContent = "확인 실패";
     badge.className = "update-badge badge-error";
+  }
+}
+
+// 받은 최신 릴리스를 설치 버전과 비교해 업데이트 영역을 그립니다.
+function showUpdateResult(release) {
+  const badge = document.getElementById('updateBadge');
+  const detail = document.getElementById('updateDetail');
+  const versionText = document.getElementById('versionText');
+  const downloadBtn = document.getElementById('downloadBtn');
+
+  const latestTag = release.tag_name;
+  const currentVersion = chrome.runtime.getManifest().version;
+  const latestVersion = latestTag.replace(/^[vV]/, "");
+  const zipAsset = release.assets?.find(a => a.name.endsWith('.zip'));
+
+  if (!isNewerVersion(latestVersion, currentVersion)) {
+    badge.textContent = `최신 버전 v${currentVersion}`;
+    badge.className = "update-badge badge-latest";
+  } else {
+    badge.textContent = "업데이트 있음";
+    badge.className = "update-badge badge-new";
+    detail.style.display = "block";
+    versionText.textContent = `현재 v${currentVersion} → 최신 ${latestTag}`;
+
+    if (zipAsset) {
+      downloadBtn.addEventListener('click', () => {
+        downloadBtn.disabled = true;
+        downloadBtn.textContent = "다운로드 중...";
+        chrome.downloads.download(
+          { url: zipAsset.browser_download_url, filename: zipAsset.name },
+          () => {
+            if (chrome.runtime.lastError) {
+              downloadBtn.disabled = false;
+              downloadBtn.textContent = "zip 다운로드";
+              badge.textContent = "다운로드 실패";
+              badge.className = "update-badge badge-error";
+            } else {
+              downloadBtn.textContent = "다운로드 완료";
+            }
+          }
+        );
+      });
+    } else {
+      downloadBtn.textContent = "릴리스 페이지";
+      downloadBtn.addEventListener('click', () => {
+        chrome.tabs.create({ url: release.html_url });
+      });
+    }
   }
 }
 
