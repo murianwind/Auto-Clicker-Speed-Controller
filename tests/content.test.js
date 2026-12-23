@@ -737,6 +737,17 @@ test("[session] 페이지를 이동하면 크레딧 버튼을 봤다는 표시�
   assertEqual(env.window.netflixCreditFound, false);
 });
 
+test("[session] 넷플릭스에서 페이지를 이동한 뒤 같은 영상이 남아 있으면 다음 화면 변화에서 종료 임박 감지가 하나만 다시 붙는다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  env.window.dispatchEvent({ type: 'popstate' });
+  env.mutate();
+  assertEqual(video.listenerCount('timeupdate'), 1);
+  video.currentTime = 3595;
+  video.dispatchEvent({ type: 'timeupdate', target: video });
+  assertEqual(env.get('isProcessing'), true);
+});
+
 // ── 대상 사이트 목록 변경 반영 (#19) ─────────────
 test("[site] 열린 페이지를 대상 사이트로 추가하면 바로 DOM 감시를 시작한다", () => {
   const env = loadContent({ url: "https://www.youtube.com/watch", sync: { allowedSites: ["netflix"] } });
@@ -753,6 +764,18 @@ test("[site] 열린 페이지를 대상 사이트에서 지우면 바로 기능�
   assertEqual(env.activeObserverCount(), 0);
   assertEqual(env.document.listenerCount('click'), 0);
   assertEqual(video.listenerCount('timeupdate'), 0);
+});
+
+test("[site] 영상 재생 중 대상 사이트에서 지웠다가 다시 추가하면 감시와 영상 감지가 하나씩 돌아온다", () => {
+  const env = loadContent();
+  const video = playVideo(env, { duration: 3600, currentTime: 100 });
+  env.chrome.storage.sync.set({ allowedSites: ["plex"] });
+  env.chrome.storage.sync.set({ allowedSites: ["plex", "netflix"] });
+  env.mutate();
+  assertEqual(env.activeObserverCount(), 1);
+  assertEqual(env.document.listenerCount('click'), 1);
+  assertEqual(video.listenerCount('timeupdate'), 1);
+  assertEqual(video.listenerCount('play'), 1);
 });
 
 test("[site] 전체 기능이 꺼진 상태에서 대상 사이트로 추가해도 감시를 시작하지 않는다", () => {
