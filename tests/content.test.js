@@ -721,6 +721,49 @@ test("[netflix-next] 크레딧 버튼이 감지된 영상도 다음화 버튼을
   assertEqual(video.pauseCount, 1);
 });
 
+/** 종료 임박이 아닌 시점에 크레딧 감지로 시작한 콤보가 버튼을 못 찾은 상태를 만듭니다. */
+function failCreditSearch(env) {
+  const video = playVideo(env, {
+    src: "blob:video-1", duration: 3600, currentTime: 3000, paused: false, pauseCount: 0,
+    pause() { this.paused = true; this.pauseCount++; },
+    play() { this.paused = false; return Promise.resolve(); },
+  });
+  env.window.netflixCreditFound = true;
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  assertEqual(video.pauseCount, 1, "크레딧 콤보(전제)");
+  return video;
+}
+
+test("[netflix-next] 크레딧 감지 콤보가 실패한 영상은 종료 임박 전에는 다시 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  assertEqual(video.pauseCount, 1);
+});
+
+test("[netflix-next] 크레딧 감지 콤보가 실패해도 종료 임박에는 한 번 더 시도한다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  video.currentTime = 3595;
+  sendTimeUpdate(video);
+  assertEqual(video.pauseCount, 2);
+});
+
+test("[netflix-next] 종료 임박 콤보까지 실패하면 더 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  video.currentTime = 3595;
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  for (let i = 0; i < 3; i++) {
+    sendTimeUpdate(video);
+    env.clock.advance(12000);
+  }
+  assertEqual(video.pauseCount, 2);
+});
+
 test("[netflix-next] 탐색에 실패한 뒤 영상이 바뀌면 새 영상에서는 다시 콤보를 시작한다", () => {
   const env = loadContent();
   const video = failNextEpisodeSearch(env);
