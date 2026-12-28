@@ -15,6 +15,7 @@ let domBatchTimer = null;
 let netflixNextResumeTimer = null;   // pause 뒤 재생 재개(50ms) 타이머
 let netflixNextPausedVideo = null;   // 재개 타이머가 다시 재생할 영상
 let netflixNextSearchTimer = null;   // 다음화 버튼 탐색(200ms 간격) 타이머
+let netflixNextFailedSrc = null;     // 다음화 버튼을 못 찾은 영상의 src (같은 영상에서 콤보를 반복하지 않도록)
 
 const NETFLIX_SKIP_RETRY_MS = 400;
 const NETFLIX_SKIP_MAX_RETRIES = 8;
@@ -172,6 +173,7 @@ function checkDom() {
       //   지연되어 버튼을 놓치는 문제가 확인됨 (4:00:22→4:00:34, 10:51:08→10:51:21)
       if (isProcessing) lockProcessing(2000);
       window.netflixCreditFound = false;
+      netflixNextFailedSrc = null;
       stopNetflixNextSearch(); // 이전 영상의 다음화 탐색이 새 영상의 버튼을 누르지 않도록
       detachVideoListeners();
       trackedVideo = video;
@@ -223,6 +225,7 @@ function tryRequestFullscreen() {
 // ── Netflix: 네이티브 pause/play 콤보로 OSD 활성화 후 다음화 클릭 ──
 function triggerNativePausePlay(video) {
   try {
+    const searchedSrc = video.src;
     stopNetflixNextSearch(); // 이전 탐색이 남아 있으면 먼저 정리 (pause 전에 해야 이 영상을 다시 재생하지 않음)
 
     // 1. 네이티브 video.pause() - CSP 우회 가능
@@ -248,6 +251,7 @@ function triggerNativePausePlay(video) {
           physicalClick(btn);
         } else if (attempts >= 50) {
           stopNetflixNextSearch();
+          netflixNextFailedSrc = searchedSrc;
           addLog('오류', 'OSD 활성화 후 다음화 버튼을 찾을 수 없음');
           unlockProcessing();
         }
@@ -274,7 +278,7 @@ function stopNetflixNextSearch() {
 // ── Netflix 다음화: timeupdate 기반 (잔여 10초) ───────────────
 function timeUpdateHandler(e) {
   const video = e.target;
-  if (isProcessing) return;
+  if (isProcessing || video.src === netflixNextFailedSrc) return;
 
   const creditFound = window.netflixCreditFound || false;
   if (!creditFound && !isNearEnd(video, config.netflixSkipSeconds)) return;
@@ -422,6 +426,7 @@ function resetUserSession(reason) {
   detachVideoListeners(); // 참조만 버리면 이전 영상의 timeupdate가 계속 다음화 처리를 시작할 수 있습니다.
   trackedVideo = null;
   window.netflixCreditFound = false;
+  netflixNextFailedSrc = null;
   if (enforceInterval) clearInterval(enforceInterval);
   stopNetflixSkipRetry();
   stopNetflixNextSearch();
