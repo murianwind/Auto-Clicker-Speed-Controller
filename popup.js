@@ -123,21 +123,27 @@ document.getElementById('extensionsLink').addEventListener('click', (e) => {
   chrome.tabs.create({ url: "chrome://extensions" });
 });
 
+// ── 디버그 로그 파일 저장 ─────────────────────────────────────
+// 로그 줄 배열을 txt 파일 하나로 내려받습니다. (버그 제보와 로그 다운로드 버튼이 함께 씁니다)
+function downloadLogFile(lines) {
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `stream_master_log_${new Date().getTime()}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 // ── 버그 제보 ─────────────────────────────────────────────────
 document.getElementById('bugReportBtn').addEventListener('click', async () => {
   chrome.storage.local.get({ debugLogs: [] }, async (result) => {
-    // 1. 기존 디버그 로그 다운로드 버튼과 동일한 방식으로 저장
+    // 1. 로그 파일 저장
     if (result.debugLogs.length === 0) {
       alert("기록된 로그가 없습니다.\n로그가 쌓인 후 다시 시도해 주세요.");
       return;
     }
-    const blob = new Blob([result.debugLogs.join('\n')], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `stream_master_log_${new Date().getTime()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadLogFile(result.debugLogs);
 
     // 2. 이슈 본문에 환경정보 + 설정값 미리 채우기
     const manifest = chrome.runtime.getManifest();
@@ -255,13 +261,7 @@ document.getElementById('downloadLog').addEventListener('click', () => {
       alert("기록된 로그가 없습니다.");
       return;
     }
-    const blob = new Blob([result.debugLogs.join('\n')], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `stream_master_log_${new Date().getTime()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadLogFile(result.debugLogs);
   });
 });
 
