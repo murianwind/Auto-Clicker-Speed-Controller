@@ -686,6 +686,110 @@ test("[netflix-next] 재생 재개(50ms) 전에 전체 기능을 끄면 영상�
   assertEqual(video.paused, false);
 });
 
+// ── 다음화 버튼 탐색 실패 뒤 반복 방지 (#31) ──────
+/** 콤보를 시작한 뒤 버튼 없이 탐색 시간을 다 보냅니다. pause 횟수는 video.pauseCount로 셉니다. */
+function failNextEpisodeSearch(env) {
+  const video = playVideo(env, {
+    src: "blob:video-1", duration: 3600, currentTime: 3595, paused: false, pauseCount: 0,
+    pause() { this.paused = true; this.pauseCount++; },
+    play() { this.paused = false; return Promise.resolve(); },
+  });
+  sendTimeUpdate(video);
+  env.clock.advance(50 + 200 * 50);
+  assertEqual(video.pauseCount, 1, "첫 콤보(전제)");
+  return video;
+}
+const sendTimeUpdate = video => video.dispatchEvent({ type: 'timeupdate', target: video });
+
+test("[netflix-next] 다음화 버튼을 못 찾은 영상은 timeupdate가 다시 와도 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failNextEpisodeSearch(env);
+  for (let i = 0; i < 3; i++) {
+    sendTimeUpdate(video);
+    env.clock.advance(11000);
+  }
+  assertEqual(video.pauseCount, 1);
+});
+
+test("[netflix-next] 크레딧 버튼이 감지된 영상도 다음화 버튼을 못 찾은 뒤에는 다시 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failNextEpisodeSearch(env);
+  env.window.netflixCreditFound = true;
+  video.currentTime = 3000; // 종료 임박이 아니어도 크레딧 감지만으로 시작하던 경우
+  sendTimeUpdate(video);
+  env.clock.advance(11000);
+  assertEqual(video.pauseCount, 1);
+});
+
+/** 종료 임박이 아닌 시점에 크레딧 감지로 시작한 콤보가 버튼을 못 찾은 상태를 만듭니다. */
+function failCreditSearch(env) {
+  const video = playVideo(env, {
+    src: "blob:video-1", duration: 3600, currentTime: 3000, paused: false, pauseCount: 0,
+    pause() { this.paused = true; this.pauseCount++; },
+    play() { this.paused = false; return Promise.resolve(); },
+  });
+  env.window.netflixCreditFound = true;
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  assertEqual(video.pauseCount, 1, "크레딧 콤보(전제)");
+  return video;
+}
+
+test("[netflix-next] 크레딧 감지 콤보가 실패한 영상은 종료 임박 전에는 다시 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  assertEqual(video.pauseCount, 1);
+});
+
+test("[netflix-next] 크레딧 감지 콤보가 실패해도 종료 임박에는 한 번 더 시도한다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  video.currentTime = 3595;
+  sendTimeUpdate(video);
+  assertEqual(video.pauseCount, 2);
+});
+
+test("[netflix-next] 종료 임박 콤보까지 실패하면 더 일시정지하지 않는다", () => {
+  const env = loadContent();
+  const video = failCreditSearch(env);
+  video.currentTime = 3595;
+  sendTimeUpdate(video);
+  env.clock.advance(12000);
+  for (let i = 0; i < 3; i++) {
+    sendTimeUpdate(video);
+    env.clock.advance(12000);
+  }
+  assertEqual(video.pauseCount, 2);
+});
+
+test("[netflix-next] 탐색에 실패한 뒤 영상이 바뀌면 새 영상에서는 다시 콤보를 시작한다", () => {
+  const env = loadContent();
+  const video = failNextEpisodeSearch(env);
+  video.src = "blob:video-2";
+  env.mutate();
+  sendTimeUpdate(video);
+  assertEqual(video.pauseCount, 2);
+});
+
+test("[netflix-next] 탐색에 실패한 뒤 페이지를 이동하면 같은 영상 주소라도 다시 콤보를 시작한다", () => {
+  const env = loadContent();
+  const video = failNextEpisodeSearch(env);
+  env.window.dispatchEvent({ type: 'popstate' });
+  env.mutate();
+  sendTimeUpdate(video);
+  assertEqual(video.pauseCount, 2);
+});
+
+test("[netflix-next] 탐색에 실패한 뒤에도 다음화 버튼이 나타나면 화면 감시가 누른다", () => {
+  const env = loadContent();
+  failNextEpisodeSearch(env);
+  const clicks = showNextEpisodeButton(env);
+  env.mutate();
+  assertEqual(clicks.count, 1);
+});
+
 // ── 디버그 로그와 대상 사이트 (보안 점검) ─────────
 const debugLogs = env => env.chrome.storage.local.data.debugLogs || [];
 

@@ -15,6 +15,7 @@ let domBatchTimer = null;
 let netflixNextResumeTimer = null;   // pause 뒤 재생 재개(50ms) 타이머
 let netflixNextPausedVideo = null;   // 재개 타이머가 다시 재생할 영상
 let netflixNextSearchTimer = null;   // 다음화 버튼 탐색(200ms 간격) 타이머
+let netflixNextFailure = null;       // 다음화 버튼을 못 찾은 콤보: { src, nearEnd } (같은 영상에서 콤보를 반복하지 않도록)
 
 const NETFLIX_SKIP_RETRY_MS = 400;
 const NETFLIX_SKIP_MAX_RETRIES = 8;
@@ -172,6 +173,7 @@ function checkDom() {
       //   지연되어 버튼을 놓치는 문제가 확인됨 (4:00:22→4:00:34, 10:51:08→10:51:21)
       if (isProcessing) lockProcessing(2000);
       window.netflixCreditFound = false;
+      netflixNextFailure = null;
       stopNetflixNextSearch(); // 이전 영상의 다음화 탐색이 새 영상의 버튼을 누르지 않도록
       detachVideoListeners();
       trackedVideo = video;
@@ -221,8 +223,9 @@ function tryRequestFullscreen() {
 }
 
 // ── Netflix: 네이티브 pause/play 콤보로 OSD 활성화 후 다음화 클릭 ──
-function triggerNativePausePlay(video) {
+function triggerNativePausePlay(video, nearEnd) {
   try {
+    const searchedSrc = video.src;
     stopNetflixNextSearch(); // 이전 탐색이 남아 있으면 먼저 정리 (pause 전에 해야 이 영상을 다시 재생하지 않음)
 
     // 1. 네이티브 video.pause() - CSP 우회 가능
@@ -248,6 +251,7 @@ function triggerNativePausePlay(video) {
           physicalClick(btn);
         } else if (attempts >= 50) {
           stopNetflixNextSearch();
+          netflixNextFailure = { src: searchedSrc, nearEnd };
           addLog('오류', 'OSD 활성화 후 다음화 버튼을 찾을 수 없음');
           unlockProcessing();
         }
@@ -277,12 +281,20 @@ function timeUpdateHandler(e) {
   if (isProcessing) return;
 
   const creditFound = window.netflixCreditFound || false;
-  if (!creditFound && !isNearEnd(video, config.netflixSkipSeconds)) return;
+  const nearEnd = isNearEnd(video, config.netflixSkipSeconds);
+  if (!creditFound && !nearEnd) return;
+  if (hasNextSearchFailed(video, nearEnd)) return;
 
   lockProcessing(12000);
 
   addLog('자동넘기기', '종료 10초 전 감지 - 네이티브 pause/play 콤보 실행');
-  triggerNativePausePlay(video);
+  triggerNativePausePlay(video, nearEnd);
+}
+
+// 크레딧 감지로 일찍 시작해 실패한 영상은 종료 임박에 한 번 더 시도하고, 종료 임박에도 실패하면 더 시도하지 않습니다.
+function hasNextSearchFailed(video, nearEnd) {
+  if (!netflixNextFailure || netflixNextFailure.src !== video.src) return false;
+  return netflixNextFailure.nearEnd || !nearEnd;
 }
 
 // ── 키워드 버튼 자동클릭 ─────────────────────────────────────
@@ -422,6 +434,7 @@ function resetUserSession(reason) {
   detachVideoListeners(); // 참조만 버리면 이전 영상의 timeupdate가 계속 다음화 처리를 시작할 수 있습니다.
   trackedVideo = null;
   window.netflixCreditFound = false;
+  netflixNextFailure = null;
   if (enforceInterval) clearInterval(enforceInterval);
   stopNetflixSkipRetry();
   stopNetflixNextSearch();

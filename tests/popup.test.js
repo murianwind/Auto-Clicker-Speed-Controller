@@ -1,8 +1,10 @@
 /**
  * popup.js 시나리오: 실제 파일을 불러와 팝업이 열리는 상황을 흘려 확인합니다.
  */
+const fs = require('fs');
+const path = require('path');
 const { test, assert, assertEqual } = require('./framework');
-const { loadScripts } = require('./harness');
+const { loadScripts, MockElement } = require('./harness');
 
 const MALICIOUS_SITE = '<img src=x onerror="alert(1)">';
 
@@ -149,4 +151,65 @@ test("[update] GitHub가 더 높은 버전의 최신 릴리스를 돌려주면 �
 test("[update] GitHub 응답이 실패면 팝업에 '확인 실패'를 보여 준다", () => {
   const env = openPopup({}, { fetch: () => settled({ ok: false, status: 403 }) });
   assertEqual(env.document.getElementById('updateBadge').textContent, "확인 실패");
+});
+
+// ── 디버그 로그 파일 저장 (#32) ───────────────────
+const LOG_LINES = ["[1] 첫 줄", "[2] 둘째 줄"];
+
+/** 팝업을 열고, 파일로 저장된 것(<a> 클릭)을 downloads에 모읍니다. */
+function openPopupWithLogs(debugLogs = LOG_LINES) {
+  const downloads = [];
+  const revoked = [];
+  const blobs = new Map();
+  const env = loadScripts(['popup.js'], {
+    url: "chrome-extension://test/popup.html",
+    local: { debugLogs },
+    globals: {
+      alert: () => {},
+      confirm: () => true,
+      navigator: { userAgent: "Chrome/1.0 Windows" },
+      Blob: class { constructor(parts, options) { this.content = parts.join(''); this.type = options.type; } },
+      URL: {
+        createObjectURL: blob => { const url = `blob:${blobs.size + 1}`; blobs.set(url, blob); return url; },
+        revokeObjectURL: url => revoked.push(url),
+      },
+    },
+  });
+  env.document.createElement = tag => {
+    const element = new MockElement(tag);
+    element.click = () => downloads.push({
+      name: element.download,
+      content: blobs.get(element.href).content,
+      type: blobs.get(element.href).type,
+      url: element.href,
+    });
+    return element;
+  };
+  return { env, downloads, revoked };
+}
+
+[
+  ["디버그 로그 다운로드", 'downloadLog'],
+  ["버그 제보", 'bugReportBtn'],
+].forEach(([label, id]) => {
+  test(`[popup] ${label} 버튼은 저장된 로그 줄을 txt 파일 하나로 저장하고 URL을 해제한다`, () => {
+    const { env, downloads, revoked } = openPopupWithLogs();
+    env.document.getElementById(id).dispatchEvent({ type: 'click' });
+    assertEqual(downloads.length, 1);
+    assert(/^stream_master_log_\d+\.txt$/.test(downloads[0].name), downloads[0].name);
+    assertEqual(downloads[0].content, LOG_LINES.join('\n'));
+    assertEqual(downloads[0].type, 'text/plain');
+    assertEqual(revoked.join(), downloads[0].url);
+  });
+
+  test(`[popup] 로그가 없으면 ${label} 버튼은 파일을 저장하지 않는다`, () => {
+    const { env, downloads } = openPopupWithLogs([]);
+    env.document.getElementById(id).dispatchEvent({ type: 'click' });
+    assertEqual(downloads.length, 0);
+  });
+});
+
+test("[popup] 로그 파일 저장 코드는 downloadLogFile 한 곳에만 있다", () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'popup.js'), 'utf8');
+  assertEqual(source.split('createObjectURL').length - 1, 1);
 });
